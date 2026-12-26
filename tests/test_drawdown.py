@@ -124,6 +124,15 @@ def test_stress_api_runs_named_and_reverse_scenarios():
     assert reverse.status_code == 200 and reverse.json()["required_market_shock"] == pytest.approx(-.2)
 
 
+def test_portfolio_optimization_returns_constrained_out_of_sample_report():
+    from drawdown.portfolio_opt import optimize_report
+    prices = market(900, k=3).drop(columns="MARKET")
+    report = optimize_report(prices, ["S0", "S1", "S2"], "min_variance")
+    assert sum(report["weights"].values()) == pytest.approx(1)
+    assert report["test_start"] > report["train_end"]
+    assert np.isfinite(report["out_of_sample"]["sharpe"])
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
