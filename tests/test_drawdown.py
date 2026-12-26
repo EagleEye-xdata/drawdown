@@ -104,3 +104,15 @@ def test_api_health_and_structured_validation_error():
     error = c.post("/api/risk", json={"weights": {"AAPL": -1}})
     assert error.status_code == 422
     assert error.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_market_pulse_returns_quote_tape_from_bundled_prices():
+    from fastapi.testclient import TestClient
+    from app import app
+    c = TestClient(app)
+    response = c.get("/api/market-pulse")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["as_of"] == "2022-12-28"
+    assert [item["ticker"] for item in payload["items"]] == ["MARKET", "AAPL", "MSFT", "JNJ"]
+    assert all("day_change" in item and "week_change" in item for item in payload["items"])
