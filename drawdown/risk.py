@@ -39,6 +39,29 @@ def var_es(returns: np.ndarray, level: float = 0.99) -> tuple[float, float]:
     return float(losses[k - 1]), float(losses[:k].mean())
 
 
+def parametric_var_es(returns: np.ndarray, level: float = 0.99) -> tuple[float, float]:
+    """Normal-parametric VaR and ES for a return series, both as positive losses."""
+    values = np.asarray(returns, dtype=float)
+    mean, sigma = float(values.mean()), float(values.std(ddof=1))
+    if not np.isfinite(sigma) or sigma <= np.finfo(float).eps:
+        return max(0.0, -mean), max(0.0, -mean)
+    z = float(stats.norm.ppf(level))
+    var = z * sigma - mean
+    es = sigma * float(stats.norm.pdf(z)) / (1 - level) - mean
+    return max(0.0, var), max(0.0, es)
+
+
+def monte_carlo_var_es(returns: np.ndarray, level: float = 0.99, simulations: int = 20_000,
+                       seed: int = 7) -> tuple[float, float]:
+    """Monte Carlo normal VaR and ES with a reproducible seed for auditability."""
+    values = np.asarray(returns, dtype=float)
+    mean, sigma = float(values.mean()), float(values.std(ddof=1))
+    if not np.isfinite(sigma) or sigma <= np.finfo(float).eps:
+        return max(0.0, -mean), max(0.0, -mean)
+    simulated = np.random.default_rng(seed).normal(mean, sigma, int(simulations))
+    return var_es(simulated, level)
+
+
 def rolling_var(returns: pd.Series, level: float = 0.99, window: int = 500, decay: float = 0.94) -> pd.DataFrame:
     """One-day-ahead VaR two ways. Each forecast uses only days strictly before the one it is for."""
     hist = -returns.rolling(window).quantile(1 - level).shift(1)
@@ -112,6 +135,8 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     top = (1 + port).cumprod().loc[:bottom].idxmax()
     back = dd.loc[bottom:][lambda s: s >= -1e-12]
     var, es = var_es(port.to_numpy(), level)
+    parametric_var, parametric_es = parametric_var_es(port.to_numpy(), level)
+    monte_carlo_var, monte_carlo_es = monte_carlo_var_es(port.to_numpy(), level)
     weekly = dd.resample("W").min().dropna()
     crises = []
     for label, (a, b) in CRISES.items():
@@ -133,4 +158,12 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
                             for n, a, p, s in zip(names, w, parts, alone)), key=lambda h: -h["risk_share"]),
         "correlation": {"names": names, "matrix": recent.corr().round(2).to_numpy().tolist()},
         "crises": crises, "var_backtest": backtest_var(port, level),
+        "risk_models": [
+            {"name": "historical", "var": var, "expected_shortfall": es,
+             "methodology": "Empirical return distribution", "limitations": "Sensitive to historical regime"},
+            {"name": "parametric_normal", "var": parametric_var, "expected_shortfall": parametric_es,
+             "methodology": "Normal return assumption", "limitations": "Understates fat tails"},
+            {"name": "monte_carlo_normal", "var": monte_carlo_var, "expected_shortfall": monte_carlo_es,
+             "methodology": "20,000 seeded normal draws", "limitations": "Simulation inherits normal assumption"},
+        ],
     }

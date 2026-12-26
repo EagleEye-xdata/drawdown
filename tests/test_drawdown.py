@@ -33,6 +33,15 @@ def test_var_es_on_known_losses():
     assert (v, es) == (pytest.approx(.96), pytest.approx(.98))
 
 
+def test_parametric_and_monte_carlo_risk_models_are_finite_and_reproducible():
+    returns = rng.normal(.0002, .01, 2_000)
+    parametric = risk.parametric_var_es(returns, .99)
+    first = risk.monte_carlo_var_es(returns, .99, simulations=5_000)
+    second = risk.monte_carlo_var_es(returns, .99, simulations=5_000)
+    assert all(np.isfinite(value) and value >= 0 for value in parametric + first)
+    assert first == second
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
