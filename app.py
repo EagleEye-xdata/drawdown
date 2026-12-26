@@ -165,7 +165,13 @@ def pre_trade(p: PreTrade):
     before_sectors, after_sectors = sector_exposure(current_dollars), sector_exposure(proposed_dollars)
     sector = SECTORS.get(p.ticker, "Other")
     breach = after_sectors.get(sector, 0.0) > p.sector_limit
+    audit = ledger.audit("PRE_TRADE_ASSESSMENT", {
+        "ticker": p.ticker, "notional": p.notional, "decision": "REQUIRES_APPROVAL" if breach else "APPROVED_SIMULATION",
+        "sector": sector, "sector_exposure": after_sectors.get(sector, 0.0), "sector_limit": p.sector_limit,
+        "before_var": before["var"], "after_var": after["var"],
+    }, actor="risk-analyst")
     return {
+        "audit_id": audit["id"],
         "ticker": p.ticker, "notional": p.notional, "portfolio_value": p.portfolio_value,
         "before": {"var": before["var"], "volatility": before["volatility"], "sector_exposure": before_sectors},
         "after": {"var": after["var"], "volatility": after["volatility"], "sector_exposure": after_sectors},
@@ -179,6 +185,16 @@ def pre_trade(p: PreTrade):
 @app.get("/api/ledger/transactions")
 def ledger_transactions():
     return {"transactions": ledger.transactions()}
+
+
+@app.get("/api/risk-limits")
+def risk_limits():
+    return {"limits": ledger.limits()}
+
+
+@app.get("/api/audit-events")
+def audit_events():
+    return {"events": ledger.audit_events()}
 
 
 @app.post("/api/ledger/transactions")

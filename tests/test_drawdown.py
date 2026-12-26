@@ -200,6 +200,9 @@ def test_pre_trade_reports_impact_and_sector_limit_decision():
     assert payload["decision"] == "REQUIRES_APPROVAL"
     assert payload["impact"]["sector"] == "Technology"
     assert payload["after"]["var"] > 0
+    assert payload["audit_id"]
+    assert c.get("/api/audit-events").json()["events"][0]["event_type"] == "PRE_TRADE_ASSESSMENT"
+    assert c.get("/api/risk-limits").json()["limits"][0]["metric"] == "sector_exposure"
 
 
 def test_market_pulse_returns_quote_tape_from_bundled_prices():
