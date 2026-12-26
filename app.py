@@ -82,7 +82,8 @@ def tickers():
 def market_pulse():
     """Return a compact, offline-safe quote tape for the workspace rail."""
     frame = prices()
-    symbols = ["MARKET", "AAPL", "MSFT", "JNJ"]
+    benchmark = "MARKET" if "MARKET" in frame.columns else frame.columns[-1]
+    symbols = [column for column in frame.columns if column != benchmark][:3]
     latest = frame.iloc[-1]
     prior = frame.iloc[-2]
     week = frame.iloc[-6] if len(frame) >= 6 else frame.iloc[0]
@@ -91,12 +92,12 @@ def market_pulse():
         "items": [
             {
                 "ticker": symbol,
-                "label": "S&P 500" if symbol == "MARKET" else symbol,
+                "label": "S&P 500" if symbol == benchmark and benchmark == "MARKET" else symbol,
                 "price": round(float(latest[symbol]), 2),
                 "day_change": round(float(latest[symbol] / prior[symbol] - 1), 5),
                 "week_change": round(float(latest[symbol] / week[symbol] - 1), 5),
             }
-            for symbol in symbols
+            for symbol in [benchmark, *symbols]
         ],
     }
 

@@ -128,5 +128,5 @@ def test_market_pulse_returns_quote_tape_from_bundled_prices():
     assert response.status_code == 200
     payload = response.json()
     assert payload["as_of"] == "2022-12-28"
-    assert [item["ticker"] for item in payload["items"]] == ["MARKET", "AAPL", "MSFT", "JNJ"]
+    assert [item["ticker"] for item in payload["items"]] == ["MARKET", "AAPL", "AMD", "BAC"]
     assert all("day_change" in item and "week_change" in item for item in payload["items"])
