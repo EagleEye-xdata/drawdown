@@ -21,6 +21,8 @@ def volatility_contributions(weights: np.ndarray, cov: np.ndarray) -> tuple[floa
     a volatile holding can lower the total.
     """
     vol = float(np.sqrt(weights @ cov @ weights))
+    if vol <= np.finfo(float).eps:
+        return 0.0, np.zeros_like(weights, dtype=float)
     return vol, weights * (cov @ weights) / vol
 
 
@@ -50,7 +52,7 @@ def kupiec(breaches: np.ndarray, level: float) -> float:
     """p-value that the breach rate equals 1 - level. Small means the model is miscalibrated."""
     n, x, p = len(breaches), int(breaches.sum()), 1 - level
     if n == 0:
-        return 1.0
+        return float("nan")
     def ll(q):
         return stats.binom.logpmf(x, n, q)
     return float(stats.chi2.sf(max(0.0, 2 * (ll(x / n) - ll(p))), 1))
@@ -60,11 +62,11 @@ def christoffersen(breaches: np.ndarray) -> float:
     """p-value that breaches don't cluster. Small means bad days arrive in runs the model misses."""
     b = np.asarray(breaches, dtype=int)
     if len(b) < 2:
-        return 1.0
+        return float("nan")
     pairs = np.zeros((2, 2))
     np.add.at(pairs, (b[:-1], b[1:]), 1)
-    if pairs[1].sum() == 0 or pairs[:, 1].sum() == 0:
-        return 1.0
+    if pairs[0].sum() == 0 or pairs[1].sum() == 0:
+        return float("nan")
 
     def ll(ok, bad, q):
         return (ok * np.log(1 - q) if ok else 0) + (bad * np.log(q) if bad else 0)
@@ -77,13 +79,16 @@ def christoffersen(breaches: np.ndarray) -> float:
 def backtest_var(returns: pd.Series, level: float = 0.99) -> dict:
     forecasts, out = rolling_var(returns, level), {}
     if forecasts.empty:
-        return {name: {"days": 0, "breaches": 0, "expected": 0.0, "p_rate": 1.0,
-                       "p_clustering": 1.0} for name in ("historical", "volatility_scaled")}
+        return {name: {"status": "insufficient_data", "days": 0, "breaches": 0, "expected": 0.0,
+                       "p_rate": None, "p_clustering": None} for name in ("historical", "volatility_scaled")}
     actual = returns.loc[forecasts.index]
     for name in forecasts:
         hit = (-actual > forecasts[name]).to_numpy()
-        out[name] = {"days": len(hit), "breaches": int(hit.sum()), "expected": len(hit) * (1 - level),
-                     "p_rate": kupiec(hit, level), "p_clustering": christoffersen(hit)}
+        valid = len(hit) >= 100 and 0 < hit.sum() < len(hit)
+        out[name] = {"status": "validated" if valid else "insufficient_data", "days": len(hit),
+                     "breaches": int(hit.sum()), "expected": len(hit) * (1 - level),
+                     "p_rate": kupiec(hit, level) if valid else None,
+                     "p_clustering": christoffersen(hit) if valid else None}
     return out
 
 

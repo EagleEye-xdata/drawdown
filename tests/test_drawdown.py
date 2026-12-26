@@ -18,6 +18,12 @@ def test_risk_shares_add_up_and_see_a_hedge():
     assert parts[1] < 0  # volatile on its own, yet it lowers portfolio risk
 
 
+def test_zero_volatility_contributions_are_finite():
+    vol, parts = risk.volatility_contributions(np.array([.5, .5]), np.zeros((2, 2)))
+    assert vol == 0
+    assert np.all(parts == 0)
+
+
 def test_drawdown_counts_a_loss_on_day_one():
     assert risk.drawdown(series([-.1, .05])).tolist() == pytest.approx([-.1, -.055])
 
@@ -51,7 +57,15 @@ def test_christoffersen_spots_clusters():
 def test_backtest_handles_insufficient_history():
     result = risk.backtest_var(series([.01, -.01]), .99)
     assert result["historical"]["days"] == 0
-    assert result["historical"]["p_rate"] == 1.0
+    assert result["historical"]["status"] == "insufficient_data"
+    assert result["historical"]["p_rate"] is None
+
+
+def test_backtest_does_not_validate_all_breach_sequences():
+    returns = series(np.full(160, -.02))
+    result = risk.backtest_var(returns, .99)
+    assert result["historical"]["status"] == "insufficient_data"
+    assert result["historical"]["p_clustering"] is None
 
 
 def market(n=1800, k=4, signal=0.0):
