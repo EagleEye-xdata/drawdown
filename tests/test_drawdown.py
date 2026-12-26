@@ -1,0 +1,89 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from drawdown import forecast, risk
+
+rng = np.random.default_rng(3)
+
+
+def series(x):
+    return pd.Series(x, index=pd.bdate_range("2010-01-01", periods=len(x)))
+
+
+def test_risk_shares_add_up_and_see_a_hedge():
+    cov = np.array([[.09, -.05], [-.05, .04]])
+    vol, parts = risk.volatility_contributions(np.array([.8, .2]), cov)
+    assert parts.sum() == pytest.approx(vol)
+    assert parts[1] < 0  # volatile on its own, yet it lowers portfolio risk
+
+
+def test_drawdown_counts_a_loss_on_day_one():
+    assert risk.drawdown(series([-.1, .05])).tolist() == pytest.approx([-.1, -.055])
+
+
+def test_var_es_on_known_losses():
+    v, es = risk.var_es(-np.arange(1, 101) / 100, .95)
+    assert (v, es) == (pytest.approx(.96), pytest.approx(.98))
+
+
+def test_var_forecast_never_uses_the_day_it_predicts():
+    r = series(rng.normal(0, .01, 900))
+    before = risk.rolling_var(r)
+    r2 = r.copy()
+    r2.iloc[800:] = -.5
+    pd.testing.assert_frame_equal(before.loc[:r.index[800]], risk.rolling_var(r2).loc[:r.index[800]])
+
+
+def test_kupiec_accepts_right_rate_and_rejects_wrong_one():
+    good, bad = np.zeros(2000, bool), np.zeros(2000, bool)
+    good[::100] = bad[::25] = True
+    assert risk.kupiec(good, .99) > .9 and risk.kupiec(bad, .99) < .001
+
+
+def test_christoffersen_spots_clusters():
+    spread, runs = np.zeros(2000, int), np.zeros(2000, int)
+    spread[50::100] = 1
+    runs[500:510] = runs[1500:1510] = 1
+    assert risk.christoffersen(spread) > .05 and risk.christoffersen(runs) < .001
+
+
+def market(n=1800, k=4, signal=0.0):
+    r = rng.normal(.0002, .01, (n, k + 1))
+    for i in range(1, n):  # optional momentum, so the evaluator has something real to find
+        r[i] += signal * r[i - 1]
+    cols = [f"S{i}" for i in range(k)] + ["MARKET"]
+    return pd.DataFrame(100 * np.cumprod(1 + r, axis=0), index=pd.bdate_range("2010-01-01", periods=n), columns=cols)
+
+
+def test_features_do_not_look_ahead():
+    p = market(400)
+    q = p.copy()
+    q.iloc[300:] *= 3
+    a, b = forecast.features(p), forecast.features(q)
+    cut = p.index[299]
+    pd.testing.assert_frame_equal(a[a.date <= cut][forecast.FEATURES], b[b.date <= cut][forecast.FEATURES])
+
+
+def test_training_labels_end_before_the_test_year():
+    p = market(1000)
+    d = forecast.features(p)["date"].to_numpy()
+    for _, tr, te in forecast.walk_forward(d, 2012):
+        last = p.index.get_loc(pd.Timestamp(d[tr].max()))
+        assert p.index[last + forecast.HORIZON] <= pd.Timestamp(d[te].min())
+
+
+def test_evaluator_finds_a_planted_signal_but_not_noise():
+    assert forecast.evaluate(market(signal=.6), 2013)["models"][0]["beats_baseline"]
+    assert not forecast.evaluate(market(), 2013)["models"][0]["beats_baseline"]
+
+
+def test_api():
+    from fastapi.testclient import TestClient
+    from app import app
+    c = TestClient(app)
+    r = c.post("/api/risk", json={"weights": {"AAPL": 50, "JNJ": 50}}).json()
+    assert sum(h["risk_share"] for h in r["holdings"]) == pytest.approx(1)
+    assert c.post("/api/risk", json={"weights": {"NOPE": 1}}).status_code == 400
+    assert c.post("/api/risk", json={"weights": {"AAPL": 0}}).status_code == 400
+    assert c.post("/api/risk", json={"weights": {"AAPL": -1, "JNJ": 2}}).status_code == 422
