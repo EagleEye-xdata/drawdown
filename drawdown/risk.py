@@ -86,6 +86,28 @@ def liquidity_adjusted_var(returns: np.ndarray, level: float = 0.99, liquidation
     return float(historical_var * horizon + impact), float(historical_es * horizon + impact)
 
 
+def evt_var_es(returns: np.ndarray, level: float = 0.99, threshold_quantile: float = .95) -> tuple[float, float]:
+    """Peaks-over-threshold VaR/ES using a Generalized Pareto tail fit."""
+    losses = -np.asarray(returns, dtype=float)
+    threshold = float(np.quantile(losses, threshold_quantile))
+    excesses = losses[losses > threshold] - threshold
+    if len(excesses) < 20:
+        return var_es(returns, level)
+    shape, _, scale = stats.genpareto.fit(excesses, floc=0)
+    tail_rate = len(excesses) / len(losses)
+    tail_probability = 1 - level
+    if abs(shape) < 1e-8:
+        quantile_excess = scale * np.log(tail_rate / tail_probability)
+    else:
+        quantile_excess = scale / shape * ((tail_rate / tail_probability) ** shape - 1)
+    var = threshold + quantile_excess
+    if shape >= 1:
+        expected_excess = quantile_excess
+    else:
+        expected_excess = (scale + shape * quantile_excess) / (1 - shape)
+    return max(0.0, float(var)), max(0.0, float(threshold + expected_excess))
+
+
 def garch_volatility(returns: np.ndarray, annualization: int = YEAR) -> float:
     """Estimate next-day GARCH(1,1) volatility with constrained QMLE."""
     values = np.asarray(returns, dtype=float)
@@ -241,6 +263,7 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     monte_carlo_var, monte_carlo_es = monte_carlo_var_es(port.to_numpy(), level)
     student_t_var, student_t_es = student_t_var_es(port.to_numpy(), level)
     liquidity_var, liquidity_es = liquidity_adjusted_var(port.to_numpy(), level)
+    evt_var, evt_es = evt_var_es(port.to_numpy(), level)
     garch_sigma = garch_volatility(port.to_numpy(), annualization=1)
     garch_z = float(stats.norm.ppf(level))
     garch_var = max(0.0, garch_z * garch_sigma - float(port.mean()))
@@ -279,6 +302,8 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "GARCH(1,1) conditional volatility", "limitations": "Normal innovations; fitted to recent history"},
             {"name": "liquidity_adjusted", "var": liquidity_var, "expected_shortfall": liquidity_es,
              "methodology": "5-day liquidation horizon + 25 bps impact", "limitations": "Impact is a configurable proxy; no volume curve"},
+            {"name": "evt_gpd", "var": evt_var, "expected_shortfall": evt_es,
+             "methodology": "Peaks-over-threshold Generalized Pareto tail", "limitations": "Needs enough independent tail exceedances"},
         ],
         "var_attribution": var_attribution(recent, w, level),
         "factor_risk": factor_risk(port.loc[recent.index], factor.loc[recent.index]),
