@@ -133,6 +133,17 @@ def test_portfolio_optimization_returns_constrained_out_of_sample_report():
     assert np.isfinite(report["out_of_sample"]["sharpe"])
 
 
+def test_optimization_api_returns_selected_method_and_weights():
+    from fastapi.testclient import TestClient
+    from app import app
+    client = TestClient(app)
+    response = client.post("/api/optimization", json={"tickers": ["AAPL", "JNJ", "MSFT"], "method": "risk_parity"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["method"] == "risk_parity"
+    assert sum(payload["weights"].values()) == pytest.approx(1)
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)

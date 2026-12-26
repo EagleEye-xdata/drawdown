@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import forecast, risk, stress
+from drawdown import forecast, portfolio_opt, risk, stress
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -103,6 +103,12 @@ class ReverseStressRequest(BaseModel):
     weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
     portfolio_value: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 10_000_000
     target_loss: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .20
+
+
+class OptimizationRequest(BaseModel):
+    tickers: list[str] | None = None
+    method: Literal["min_variance", "max_sharpe", "risk_parity", "efficient_frontier"] = "min_variance"
+    target_return: Annotated[float | None, Field(gt=-1, lt=10, allow_inf_nan=False)] = None
 
 
 SECTORS = {
@@ -241,6 +247,18 @@ def reverse_stress_test(request: ReverseStressRequest):
         raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
     try:
         return stress.reverse_stress(request.weights, request.portfolio_value, request.target_loss)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/optimization")
+def optimization(request: OptimizationRequest):
+    selected = request.tickers or tickers()[:8]
+    unknown = sorted(set(selected) - set(tickers()))
+    if unknown or len(selected) < 2:
+        raise HTTPException(400, "Choose at least two tickers with price history.")
+    try:
+        return portfolio_opt.optimize_report(prices(), selected, request.method, request.target_return)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
