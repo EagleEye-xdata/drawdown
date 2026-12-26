@@ -1,0 +1,124 @@
+"""Portfolio risk. Every function takes daily simple returns as a DataFrame or array, oldest first."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+from sklearn.covariance import LedoitWolf
+
+YEAR = 252
+
+
+def covariance(returns: pd.DataFrame) -> np.ndarray:
+    """Annualised Ledoit-Wolf covariance. Shrinkage steadies the estimate when history is short."""
+    return LedoitWolf().fit(returns.to_numpy()).covariance_ * YEAR
+
+
+def volatility_contributions(weights: np.ndarray, cov: np.ndarray) -> tuple[float, np.ndarray]:
+    """Euler decomposition: w_i * (Cov w)_i / vol. The parts add up to portfolio volatility exactly.
+
+    Weighting each stock's own volatility instead would ignore correlation, and would never show that
+    a volatile holding can lower the total.
+    """
+    vol = float(np.sqrt(weights @ cov @ weights))
+    return vol, weights * (cov @ weights) / vol
+
+
+def drawdown(returns: pd.Series) -> pd.Series:
+    """How far below its previous peak the portfolio is, each day. The starting value counts as a peak."""
+    wealth = (1 + returns).cumprod()
+    return wealth / np.maximum(wealth.cummax(), 1.0) - 1
+
+
+def var_es(returns: np.ndarray, level: float = 0.99) -> tuple[float, float]:
+    """Historical value at risk and expected shortfall, both as positive losses."""
+    losses = np.sort(-np.asarray(returns))[::-1]
+    k = max(1, int(np.ceil(len(losses) * (1 - level) - 1e-9)))
+    return float(losses[k - 1]), float(losses[:k].mean())
+
+
+def rolling_var(returns: pd.Series, level: float = 0.99, window: int = 500, decay: float = 0.94) -> pd.DataFrame:
+    """One-day-ahead VaR two ways. Each forecast uses only days strictly before the one it is for."""
+    hist = -returns.rolling(window).quantile(1 - level).shift(1)
+    vol = np.sqrt((returns ** 2).ewm(alpha=1 - decay, adjust=False).mean()).shift(1)
+    # Filtered: the tail of past returns measured in units of that day's own volatility.
+    scaled = (returns / vol).rolling(window).quantile(1 - level).shift(1)
+    return pd.DataFrame({"historical": hist, "volatility_scaled": -scaled * vol}).dropna()
+
+
+def kupiec(breaches: np.ndarray, level: float) -> float:
+    """p-value that the breach rate equals 1 - level. Small means the model is miscalibrated."""
+    n, x, p = len(breaches), int(breaches.sum()), 1 - level
+    def ll(q):
+        return stats.binom.logpmf(x, n, q)
+    return float(stats.chi2.sf(max(0.0, 2 * (ll(x / n) - ll(p))), 1))
+
+
+def christoffersen(breaches: np.ndarray) -> float:
+    """p-value that breaches don't cluster. Small means bad days arrive in runs the model misses."""
+    b = np.asarray(breaches, dtype=int)
+    pairs = np.zeros((2, 2))
+    np.add.at(pairs, (b[:-1], b[1:]), 1)
+    if pairs[1].sum() == 0 or pairs[:, 1].sum() == 0:
+        return 1.0
+
+    def ll(ok, bad, q):
+        return (ok * np.log(1 - q) if ok else 0) + (bad * np.log(q) if bad else 0)
+    q01, q11 = pairs[0, 1] / pairs[0].sum(), pairs[1, 1] / pairs[1].sum()
+    q = pairs[:, 1].sum() / pairs.sum()
+    lr = 2 * (ll(*pairs[0], q01) + ll(*pairs[1], q11) - ll(*pairs.sum(axis=0), q))
+    return float(stats.chi2.sf(max(0.0, lr), 1))
+
+
+def backtest_var(returns: pd.Series, level: float = 0.99) -> dict:
+    forecasts, out = rolling_var(returns, level), {}
+    actual = returns.loc[forecasts.index]
+    for name in forecasts:
+        hit = (-actual > forecasts[name]).to_numpy()
+        out[name] = {"days": len(hit), "breaches": int(hit.sum()), "expected": len(hit) * (1 - level),
+                     "p_rate": kupiec(hit, level), "p_clustering": christoffersen(hit)}
+    return out
+
+
+CRISES = {"2008 financial crisis": ("2008-09-01", "2009-03-09"), "2011 US debt downgrade": ("2011-07-22", "2011-10-03"),
+          "2018 year-end fall": ("2018-09-20", "2018-12-24"), "2020 Covid crash": ("2020-02-19", "2020-03-23"),
+          "2022 rate rises": ("2022-01-03", "2022-10-12")}
+
+
+def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARKET", level: float = 0.99) -> dict:
+    """Full report for a portfolio rebalanced daily to `weights`."""
+    names = [k for k, v in weights.items() if v > 0]
+    w = np.array([weights[k] for k in names], dtype=float)
+    w /= w.sum()
+    rets = prices[names].pct_change().dropna()
+    port = pd.Series(rets.to_numpy() @ w, index=rets.index)
+    recent = rets.iloc[-2 * YEAR:]
+    vol, parts = volatility_contributions(w, covariance(recent))
+    alone = recent.std().to_numpy() * np.sqrt(YEAR)
+    dd = drawdown(port)
+    bottom = dd.idxmin()
+    top = (1 + port).cumprod().loc[:bottom].idxmax()
+    back = dd.loc[bottom:][lambda s: s >= -1e-12]
+    var, es = var_es(port.to_numpy(), level)
+    weekly = dd.resample("W").min().dropna()
+    crises = []
+    for label, (a, b) in CRISES.items():
+        seg = port.loc[a:b]
+        if len(seg) > 5 and port.index[0] <= pd.Timestamp(a) + pd.Timedelta(days=7):
+            row = {"name": label, "portfolio": float((1 + seg).prod() - 1)}
+            if market in prices:
+                m = prices[market].pct_change().loc[a:b]
+                row["market"] = float((1 + m).prod() - 1)
+            crises.append(row)
+    return {
+        "from": str(port.index[0].date()), "to": str(port.index[-1].date()),
+        "growth_per_year": float((1 + port).prod() ** (YEAR / len(port)) - 1),
+        "volatility": vol, "var": var, "expected_shortfall": es, "level": level,
+        "max_drawdown": float(dd.min()), "peak": str(top.date()), "trough": str(bottom.date()),
+        "recovered": str(back.index[0].date()) if len(back) else None,
+        "underwater": [[str(d.date()), round(float(v), 4)] for d, v in weekly.items()],
+        "holdings": sorted(({"ticker": n, "weight": float(a), "risk_share": float(p / vol), "own_volatility": float(s)}
+                            for n, a, p, s in zip(names, w, parts, alone)), key=lambda h: -h["risk_share"]),
+        "correlation": {"names": names, "matrix": recent.corr().round(2).to_numpy().tolist()},
+        "crises": crises, "var_backtest": backtest_var(port, level),
+    }
