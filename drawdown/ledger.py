@@ -54,6 +54,17 @@ class Ledger:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS approvals (
+                    id TEXT PRIMARY KEY,
+                    audit_id TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+                    reviewer TEXT,
+                    comment TEXT,
+                    created_at TEXT NOT NULL,
+                    decided_at TEXT
+                )
+            """)
+            connection.execute("""
                 INSERT OR IGNORE INTO risk_limits (id, name, scope, metric, threshold, created_at)
                 VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
             """, (datetime.now(timezone.utc).isoformat(),))
@@ -102,6 +113,36 @@ class Ledger:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM audit_events ORDER BY created_at DESC, id DESC").fetchall()
         return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+
+    def create_approval(self, audit_id: str) -> dict:
+        approval = {"id": str(uuid4()), "audit_id": audit_id, "status": "PENDING",
+                    "reviewer": None, "comment": None, "created_at": datetime.now(timezone.utc).isoformat(),
+                    "decided_at": None}
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO approvals (id, audit_id, status, reviewer, comment, created_at, decided_at)
+                VALUES (:id, :audit_id, :status, :reviewer, :comment, :created_at, :decided_at)
+            """, approval)
+        return approval
+
+    def approvals(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM approvals ORDER BY created_at DESC, id DESC").fetchall()
+        return [dict(row) for row in rows]
+
+    def decide_approval(self, approval_id: str, status: str, reviewer: str, comment: str | None = None) -> dict:
+        if status not in {"APPROVED", "REJECTED"}:
+            raise ValueError("approval status must be APPROVED or REJECTED")
+        decided_at = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute("""
+                UPDATE approvals SET status = ?, reviewer = ?, comment = ?, decided_at = ?
+                WHERE id = ? AND status = 'PENDING'
+            """, (status, reviewer, comment, decided_at, approval_id))
+            if cursor.rowcount != 1:
+                raise ValueError("approval was not found or is already decided")
+            row = connection.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+        return dict(row)
 
     def snapshot(self, current_prices: dict[str, float], initial_cash: float = 10_000_000) -> dict:
         positions: dict[str, dict[str, float]] = {}

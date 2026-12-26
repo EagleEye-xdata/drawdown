@@ -84,6 +84,8 @@ def test_ledger_persists_limits_and_audit_events(tmp_path):
     event = ledger.audit("PRE_TRADE_ASSESSMENT", {"decision": "REQUIRES_APPROVAL"}, actor="risk-analyst")
     assert event["actor"] == "risk-analyst"
     assert ledger.audit_events()[0]["payload"]["decision"] == "REQUIRES_APPROVAL"
+    approval = ledger.create_approval(event["id"])
+    assert ledger.decide_approval(approval["id"], "APPROVED", "senior-risk", "Within mandate")["status"] == "APPROVED"
 
 
 def test_ledger_api_records_trade_and_returns_snapshot(tmp_path):
@@ -201,8 +203,12 @@ def test_pre_trade_reports_impact_and_sector_limit_decision():
     assert payload["impact"]["sector"] == "Technology"
     assert payload["after"]["var"] > 0
     assert payload["audit_id"]
+    assert payload["approval_id"]
     assert c.get("/api/audit-events").json()["events"][0]["event_type"] == "PRE_TRADE_ASSESSMENT"
     assert c.get("/api/risk-limits").json()["limits"][0]["metric"] == "sector_exposure"
+    approval = c.get("/api/approvals").json()["approvals"][0]
+    decided = c.post(f"/api/approvals/{approval['id']}", json={"status": "APPROVED", "reviewer": "senior-risk"})
+    assert decided.status_code == 200 and decided.json()["status"] == "APPROVED"
 
 
 def test_market_pulse_returns_quote_tape_from_bundled_prices():

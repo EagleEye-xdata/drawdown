@@ -82,6 +82,12 @@ class Trade(BaseModel):
     trade_date: str | None = None
 
 
+class ApprovalDecision(BaseModel):
+    status: Literal["APPROVED", "REJECTED"]
+    reviewer: str = "senior-risk"
+    comment: str | None = None
+
+
 SECTORS = {
     "AAPL": "Technology", "AMD": "Technology", "MSFT": "Technology",
     "BAC": "Financials", "JPM": "Financials", "CVX": "Energy", "XOM": "Energy", "RRC": "Energy",
@@ -170,8 +176,9 @@ def pre_trade(p: PreTrade):
         "sector": sector, "sector_exposure": after_sectors.get(sector, 0.0), "sector_limit": p.sector_limit,
         "before_var": before["var"], "after_var": after["var"],
     }, actor="risk-analyst")
+    approval = ledger.create_approval(audit["id"]) if breach else None
     return {
-        "audit_id": audit["id"],
+        "audit_id": audit["id"], "approval_id": approval["id"] if approval else None,
         "ticker": p.ticker, "notional": p.notional, "portfolio_value": p.portfolio_value,
         "before": {"var": before["var"], "volatility": before["volatility"], "sector_exposure": before_sectors},
         "after": {"var": after["var"], "volatility": after["volatility"], "sector_exposure": after_sectors},
@@ -195,6 +202,19 @@ def risk_limits():
 @app.get("/api/audit-events")
 def audit_events():
     return {"events": ledger.audit_events()}
+
+
+@app.get("/api/approvals")
+def approvals():
+    return {"approvals": ledger.approvals()}
+
+
+@app.post("/api/approvals/{approval_id}")
+def decide_approval(approval_id: str, decision: ApprovalDecision):
+    try:
+        return ledger.decide_approval(approval_id, decision.status, decision.reviewer, decision.comment)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
 
 
 @app.post("/api/ledger/transactions")
