@@ -101,6 +101,27 @@ def var_attribution(returns: pd.DataFrame, weights: np.ndarray, level: float = 0
     return output
 
 
+def factor_risk(portfolio_returns: pd.Series, factor_returns: pd.Series) -> dict:
+    """Single-factor market decomposition of portfolio volatility."""
+    aligned = pd.concat([portfolio_returns, factor_returns], axis=1).dropna()
+    portfolio = aligned.iloc[:, 0].to_numpy(dtype=float)
+    factor = aligned.iloc[:, 1].to_numpy(dtype=float)
+    factor_variance = float(np.var(factor, ddof=1))
+    portfolio_variance = float(np.var(portfolio, ddof=1))
+    if factor_variance <= np.finfo(float).eps:
+        return {"beta": 0.0, "r_squared": 0.0, "systematic_volatility": 0.0,
+                "idiosyncratic_volatility": float(np.sqrt(max(portfolio_variance, 0.0) * YEAR))}
+    beta = float(np.cov(portfolio, factor, ddof=1)[0, 1] / factor_variance)
+    correlation = float(np.corrcoef(portfolio, factor)[0, 1])
+    systematic_variance = beta**2 * factor_variance
+    return {
+        "beta": beta,
+        "r_squared": max(0.0, min(1.0, correlation**2)),
+        "systematic_volatility": float(np.sqrt(max(systematic_variance, 0.0) * YEAR)),
+        "idiosyncratic_volatility": float(np.sqrt(max(portfolio_variance - systematic_variance, 0.0) * YEAR)),
+    }
+
+
 def rolling_var(returns: pd.Series, level: float = 0.99, window: int = 500, decay: float = 0.94) -> pd.DataFrame:
     """One-day-ahead VaR two ways. Each forecast uses only days strictly before the one it is for."""
     hist = -returns.rolling(window).quantile(1 - level).shift(1)
@@ -167,6 +188,7 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     rets = prices[names].pct_change().dropna()
     port = pd.Series(rets.to_numpy() @ w, index=rets.index)
     recent = rets.iloc[-2 * YEAR:]
+    factor = prices[market].pct_change().reindex(rets.index) if market in prices else pd.Series(0.0, index=rets.index)
     vol, parts = volatility_contributions(w, covariance(recent))
     alone = recent.std().to_numpy() * np.sqrt(YEAR)
     dd = drawdown(port)
@@ -209,4 +231,5 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "Fitted Student-t distribution", "limitations": "Fit is sensitive to short samples"},
         ],
         "var_attribution": var_attribution(recent, w, level),
+        "factor_risk": factor_risk(port.loc[recent.index], factor.loc[recent.index]),
     }

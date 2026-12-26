@@ -55,6 +55,15 @@ def test_var_attribution_has_component_sum_and_incremental_positions():
     assert all(np.isfinite(row["marginal_var"]) for row in rows)
 
 
+def test_factor_risk_reports_market_beta_and_volatility_split():
+    factor = pd.Series(rng.normal(0, .01, 1_000), index=pd.bdate_range("2010-01-01", periods=1_000))
+    portfolio = factor * 1.4 + pd.Series(rng.normal(0, .002, 1_000), index=factor.index)
+    result = risk.factor_risk(portfolio, factor)
+    assert result["beta"] == pytest.approx(1.4, abs=.1)
+    assert 0 <= result["r_squared"] <= 1
+    assert result["systematic_volatility"] > result["idiosyncratic_volatility"]
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
