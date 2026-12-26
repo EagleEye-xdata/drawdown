@@ -102,6 +102,16 @@ def test_ledger_api_records_trade_and_returns_snapshot(tmp_path):
     assert client.get("/api/ledger/transactions").json()["transactions"][0]["side"] == "BUY"
 
 
+def test_stress_engine_calculates_scenario_loss_and_reverse_stress():
+    from drawdown.stress import reverse_stress, stress_portfolio
+    weights = {"AAPL": 50, "JNJ": 50}
+    result = stress_portfolio(weights, 10_000_000, global_shock=-.30)
+    assert result["loss_pct"] == pytest.approx(.30)
+    assert result["breached"] is True
+    reverse = reverse_stress(weights, 10_000_000, .20)
+    assert reverse["required_market_shock"] == pytest.approx(-.20)
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
