@@ -65,6 +65,18 @@ def test_factor_risk_reports_market_beta_and_volatility_split():
     assert result["systematic_volatility"] > result["idiosyncratic_volatility"]
 
 
+def test_ledger_tracks_cash_positions_and_pnl(tmp_path):
+    from drawdown.ledger import Ledger
+    ledger = Ledger(tmp_path / "ledger.sqlite3")
+    ledger.record("AAPL", "BUY", 100, 100, fees=10, trade_date="2022-01-03")
+    ledger.record("AAPL", "SELL", 25, 120, fees=5, trade_date="2022-02-03")
+    snapshot = ledger.snapshot({"AAPL": 130})
+    assert snapshot["transaction_count"] == 2
+    assert snapshot["positions"][0]["quantity"] == pytest.approx(75)
+    assert snapshot["realized_pnl"] == pytest.approx(492.5)
+    assert snapshot["unrealized_pnl"] > 0
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)

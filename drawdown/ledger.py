@@ -1,0 +1,96 @@
+"""Small persistent transaction ledger for the institutional simulation."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+
+class Ledger:
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._create_schema()
+
+    def _connect(self):
+        connection = sqlite3.connect(self.path)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _create_schema(self):
+        with self._connect() as connection:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS transactions (
+                    id TEXT PRIMARY KEY,
+                    ticker TEXT NOT NULL,
+                    side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+                    quantity REAL NOT NULL CHECK (quantity > 0),
+                    price REAL NOT NULL CHECK (price > 0),
+                    fees REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
+                    trade_date TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
+    def record(self, ticker: str, side: str, quantity: float, price: float, fees: float = 0,
+               trade_date: str | None = None) -> dict:
+        ticker, side = ticker.upper(), side.upper()
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side must be BUY or SELL")
+        if quantity <= 0 or price <= 0 or fees < 0:
+            raise ValueError("quantity and price must be positive; fees cannot be negative")
+        now = datetime.now(timezone.utc).isoformat()
+        transaction = {
+            "id": str(uuid4()), "ticker": ticker, "side": side,
+            "quantity": float(quantity), "price": float(price), "fees": float(fees),
+            "trade_date": trade_date or now[:10], "created_at": now,
+        }
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO transactions (id, ticker, side, quantity, price, fees, trade_date, created_at)
+                VALUES (:id, :ticker, :side, :quantity, :price, :fees, :trade_date, :created_at)
+            """, transaction)
+        return transaction
+
+    def transactions(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM transactions ORDER BY trade_date, created_at, id").fetchall()
+        return [dict(row) for row in rows]
+
+    def snapshot(self, current_prices: dict[str, float], initial_cash: float = 10_000_000) -> dict:
+        positions: dict[str, dict[str, float]] = {}
+        cash, realized = float(initial_cash), 0.0
+        for transaction in self.transactions():
+            ticker = transaction["ticker"]
+            position = positions.setdefault(ticker, {"quantity": 0.0, "average_cost": 0.0})
+            quantity, price, fees = transaction["quantity"], transaction["price"], transaction["fees"]
+            if transaction["side"] == "BUY":
+                total_cost = position["quantity"] * position["average_cost"] + quantity * price + fees
+                position["quantity"] += quantity
+                position["average_cost"] = total_cost / position["quantity"]
+                cash -= quantity * price + fees
+            else:
+                if quantity > position["quantity"] + 1e-9:
+                    raise ValueError(f"Sell exceeds position in {ticker}")
+                realized += (price - position["average_cost"]) * quantity - fees
+                position["quantity"] -= quantity
+                cash += quantity * price - fees
+        output_positions = []
+        market_value = 0.0
+        unrealized = 0.0
+        for ticker, position in positions.items():
+            if position["quantity"] <= 1e-9:
+                continue
+            mark = float(current_prices.get(ticker, position["average_cost"]))
+            value = position["quantity"] * mark
+            pnl = (mark - position["average_cost"]) * position["quantity"]
+            market_value += value
+            unrealized += pnl
+            output_positions.append({"ticker": ticker, "quantity": position["quantity"],
+                                     "average_cost": position["average_cost"], "mark": mark,
+                                     "market_value": value, "unrealized_pnl": pnl})
+        return {"cash": cash, "market_value": market_value, "nav": cash + market_value,
+                "realized_pnl": realized, "unrealized_pnl": unrealized,
+                "positions": sorted(output_positions, key=lambda row: row["ticker"]),
+                "transaction_count": len(self.transactions())}
