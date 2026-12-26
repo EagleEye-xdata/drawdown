@@ -112,6 +112,18 @@ def test_stress_engine_calculates_scenario_loss_and_reverse_stress():
     assert reverse["required_market_shock"] == pytest.approx(-.20)
 
 
+def test_stress_api_runs_named_and_reverse_scenarios():
+    from fastapi.testclient import TestClient
+    from app import app
+    client = TestClient(app)
+    scenarios = client.get("/api/stress-scenarios").json()["scenarios"]
+    assert any(item["id"] == "global_crash" for item in scenarios)
+    result = client.post("/api/stress-test", json={"weights": {"AAPL": 50, "JNJ": 50}, "scenario": "global_crash"})
+    assert result.status_code == 200 and result.json()["loss_pct"] == pytest.approx(.30)
+    reverse = client.post("/api/reverse-stress", json={"weights": {"AAPL": 50, "JNJ": 50}, "target_loss": .2})
+    assert reverse.status_code == 200 and reverse.json()["required_market_shock"] == pytest.approx(-.2)
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import forecast, risk
+from drawdown import forecast, risk, stress
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -86,6 +86,23 @@ class ApprovalDecision(BaseModel):
     status: Literal["APPROVED", "REJECTED"]
     reviewer: str = "senior-risk"
     comment: str | None = None
+
+
+class StressRequest(BaseModel):
+    weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    scenario: str | None = None
+    portfolio_value: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 10_000_000
+    global_shock: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
+    sector_shocks: dict[str, Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)]] = {}
+    ticker_shocks: dict[str, Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)]] = {}
+    liquidity_bps: Annotated[float, Field(ge=0, le=10_000, allow_inf_nan=False)] = 0
+    breach_threshold: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .20
+
+
+class ReverseStressRequest(BaseModel):
+    weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    portfolio_value: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 10_000_000
+    target_loss: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .20
 
 
 SECTORS = {
@@ -187,6 +204,45 @@ def pre_trade(p: PreTrade):
         "decision": "REQUIRES_APPROVAL" if breach else "APPROVED_SIMULATION",
         "explanation": f"{sector} exposure is {after_sectors.get(sector, 0):.1%} after the trade against a {p.sector_limit:.1%} limit.",
     }
+
+
+@app.get("/api/stress-scenarios")
+def stress_scenarios():
+    return {"scenarios": [{"id": key, **value} for key, value in stress.SCENARIOS.items()]}
+
+
+@app.post("/api/stress-test")
+def stress_test(request: StressRequest):
+    unknown = sorted(set(request.weights) - set(tickers()))
+    if unknown:
+        raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
+    scenario = stress.SCENARIOS.get(request.scenario or "", {})
+    try:
+        result = stress.stress_portfolio(
+            request.weights, request.portfolio_value,
+            global_shock=request.global_shock if request.global_shock else scenario.get("global_shock", 0),
+            sector_shocks=request.sector_shocks or scenario.get("sector_shocks", {}),
+            ticker_shocks=request.ticker_shocks,
+            liquidity_bps=request.liquidity_bps or scenario.get("liquidity_bps", 0),
+            correlation_shock=scenario.get("correlation_shock", False),
+            breach_threshold=request.breach_threshold,
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    result["scenario"] = request.scenario or "custom"
+    result["label"] = scenario.get("label", "Custom stress scenario")
+    return result
+
+
+@app.post("/api/reverse-stress")
+def reverse_stress_test(request: ReverseStressRequest):
+    unknown = sorted(set(request.weights) - set(tickers()))
+    if unknown:
+        raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
+    try:
+        return stress.reverse_stress(request.weights, request.portfolio_value, request.target_loss)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
 @app.get("/api/ledger/transactions")
