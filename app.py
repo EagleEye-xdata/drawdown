@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import forecast, portfolio_opt, risk, stress
+from drawdown import forecast, instruments, portfolio_opt, risk, stress
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -109,6 +109,24 @@ class OptimizationRequest(BaseModel):
     tickers: list[str] | None = None
     method: Literal["min_variance", "max_sharpe", "risk_parity", "efficient_frontier"] = "min_variance"
     target_return: Annotated[float | None, Field(gt=-1, lt=10, allow_inf_nan=False)] = None
+
+
+class BondRequest(BaseModel):
+    face: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)]
+    coupon_rate: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+    maturity_years: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)]
+    yield_rate: Annotated[float, Field(gt=-1, le=10, allow_inf_nan=False)]
+    frequency: Annotated[int, Field(gt=0, le=12)] = 2
+
+
+class OptionRequest(BaseModel):
+    spot: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    strike: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    rate: Annotated[float, Field(ge=-1, le=10, allow_inf_nan=False)]
+    volatility: Annotated[float, Field(gt=0, le=10, allow_inf_nan=False)]
+    time_years: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)]
+    option_type: Literal["call", "put"] = "call"
+    dividend_yield: Annotated[float, Field(ge=0, le=10, allow_inf_nan=False)] = 0
 
 
 SECTORS = {
@@ -259,6 +277,22 @@ def optimization(request: OptimizationRequest):
         raise HTTPException(400, "Choose at least two tickers with price history.")
     try:
         return portfolio_opt.optimize_report(prices(), selected, request.method, request.target_return)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/bond")
+def bond_analytics(request: BondRequest):
+    try:
+        return instruments.bond_metrics(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/option")
+def option_analytics(request: OptionRequest):
+    try:
+        return instruments.option_greeks(**request.model_dump())
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 

@@ -156,6 +156,16 @@ def test_bond_and_option_instrument_analytics():
     assert option["price"] > 0 and 0 < option["delta"] < 1 and option["gamma"] > 0
 
 
+def test_instrument_analytics_api_returns_duration_and_greeks():
+    from fastapi.testclient import TestClient
+    from app import app
+    client = TestClient(app)
+    bond = client.post("/api/instruments/bond", json={"face": 1_000_000, "coupon_rate": .05, "maturity_years": 5, "yield_rate": .04})
+    option = client.post("/api/instruments/option", json={"spot": 100, "strike": 100, "rate": .04, "volatility": .2, "time_years": 1})
+    assert bond.status_code == 200 and bond.json()["dv01"] > 0
+    assert option.status_code == 200 and option.json()["gamma"] > 0
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
