@@ -153,6 +153,20 @@ def test_api_health_and_structured_validation_error():
     assert error.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
+def test_pre_trade_reports_impact_and_sector_limit_decision():
+    from fastapi.testclient import TestClient
+    from app import app
+    c = TestClient(app)
+    response = c.post("/api/pre-trade", json={
+        "weights": {"AAPL": 50, "JNJ": 50}, "ticker": "MSFT", "notional": 500_000,
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["decision"] == "REQUIRES_APPROVAL"
+    assert payload["impact"]["sector"] == "Technology"
+    assert payload["after"]["var"] > 0
+
+
 def test_market_pulse_returns_quote_tape_from_bundled_prices():
     from fastapi.testclient import TestClient
     from app import app

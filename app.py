@@ -63,6 +63,23 @@ class Portfolio(BaseModel):
     weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
 
 
+class PreTrade(BaseModel):
+    weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    ticker: str
+    notional: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    portfolio_value: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 10_000_000
+    sector_limit: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)] = .40
+
+
+SECTORS = {
+    "AAPL": "Technology", "AMD": "Technology", "MSFT": "Technology",
+    "BAC": "Financials", "JPM": "Financials", "CVX": "Energy", "XOM": "Energy", "RRC": "Energy",
+    "JNJ": "Healthcare", "LLY": "Healthcare", "MRK": "Healthcare", "PFE": "Healthcare", "UNH": "Healthcare",
+    "BBY": "Consumer", "HD": "Consumer", "KO": "Consumer", "PEP": "Consumer", "PG": "Consumer", "WMT": "Consumer",
+    "GE": "Industrials",
+}
+
+
 @app.get("/")
 def home():
     return FileResponse(HERE / "static" / "index.html")
@@ -110,6 +127,42 @@ def portfolio_risk(p: Portfolio):
     if sum(p.weights.values()) <= 0:
         raise HTTPException(400, "Give at least one stock a weight above zero.")
     return risk.analyse(prices(), p.weights)
+
+
+@app.post("/api/pre-trade")
+def pre_trade(p: PreTrade):
+    available = set(tickers())
+    unknown = sorted((set(p.weights) | {p.ticker}) - available)
+    if unknown:
+        raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
+    if sum(p.weights.values()) <= 0:
+        raise HTTPException(400, "Give the current portfolio at least one positive weight.")
+    current_dollars = {ticker: weight / sum(p.weights.values()) * p.portfolio_value for ticker, weight in p.weights.items()}
+    proposed_dollars = {**current_dollars, p.ticker: current_dollars.get(p.ticker, 0.0) + p.notional}
+    proposed_weights = {ticker: value / sum(proposed_dollars.values()) for ticker, value in proposed_dollars.items()}
+    before = risk.analyse(prices(), p.weights)
+    after = risk.analyse(prices(), proposed_weights)
+
+    def sector_exposure(dollars):
+        total = sum(dollars.values())
+        grouped = {}
+        for ticker, value in dollars.items():
+            sector = SECTORS.get(ticker, "Other")
+            grouped[sector] = grouped.get(sector, 0.0) + value / total
+        return grouped
+
+    before_sectors, after_sectors = sector_exposure(current_dollars), sector_exposure(proposed_dollars)
+    sector = SECTORS.get(p.ticker, "Other")
+    breach = after_sectors.get(sector, 0.0) > p.sector_limit
+    return {
+        "ticker": p.ticker, "notional": p.notional, "portfolio_value": p.portfolio_value,
+        "before": {"var": before["var"], "volatility": before["volatility"], "sector_exposure": before_sectors},
+        "after": {"var": after["var"], "volatility": after["volatility"], "sector_exposure": after_sectors},
+        "impact": {"var_change": after["var"] - before["var"], "volatility_change": after["volatility"] - before["volatility"],
+                   "sector": sector, "sector_limit": p.sector_limit, "sector_breached": breach},
+        "decision": "REQUIRES_APPROVAL" if breach else "APPROVED_SIMULATION",
+        "explanation": f"{sector} exposure is {after_sectors.get(sector, 0):.1%} after the trade against a {p.sector_limit:.1%} limit.",
+    }
 
 
 @lru_cache(maxsize=1)
