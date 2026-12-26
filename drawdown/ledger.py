@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -32,6 +33,30 @@ class Ledger:
                     created_at TEXT NOT NULL
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS risk_limits (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    scope TEXT NOT NULL,
+                    metric TEXT NOT NULL,
+                    threshold REAL NOT NULL CHECK (threshold > 0),
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS audit_events (
+                    id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                INSERT OR IGNORE INTO risk_limits (id, name, scope, metric, threshold, created_at)
+                VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
+            """, (datetime.now(timezone.utc).isoformat(),))
 
     def record(self, ticker: str, side: str, quantity: float, price: float, fees: float = 0,
                trade_date: str | None = None) -> dict:
@@ -57,6 +82,26 @@ class Ledger:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM transactions ORDER BY trade_date, created_at, id").fetchall()
         return [dict(row) for row in rows]
+
+    def limits(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM risk_limits WHERE enabled = 1 ORDER BY name").fetchall()
+        return [dict(row) for row in rows]
+
+    def audit(self, event_type: str, payload: dict, actor: str = "system") -> dict:
+        event = {"id": str(uuid4()), "event_type": event_type, "actor": actor,
+                 "payload": payload, "created_at": datetime.now(timezone.utc).isoformat()}
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO audit_events (id, event_type, actor, payload, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (event["id"], event["event_type"], event["actor"], json.dumps(payload), event["created_at"]))
+        return event
+
+    def audit_events(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM audit_events ORDER BY created_at DESC, id DESC").fetchall()
+        return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
     def snapshot(self, current_prices: dict[str, float], initial_cash: float = 10_000_000) -> dict:
         positions: dict[str, dict[str, float]] = {}

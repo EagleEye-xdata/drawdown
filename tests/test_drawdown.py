@@ -77,6 +77,15 @@ def test_ledger_tracks_cash_positions_and_pnl(tmp_path):
     assert snapshot["unrealized_pnl"] > 0
 
 
+def test_ledger_persists_limits_and_audit_events(tmp_path):
+    from drawdown.ledger import Ledger
+    ledger = Ledger(tmp_path / "controls.sqlite3")
+    assert ledger.limits()[0]["threshold"] == pytest.approx(.40)
+    event = ledger.audit("PRE_TRADE_ASSESSMENT", {"decision": "REQUIRES_APPROVAL"}, actor="risk-analyst")
+    assert event["actor"] == "risk-analyst"
+    assert ledger.audit_events()[0]["payload"]["decision"] == "REQUIRES_APPROVAL"
+
+
 def test_ledger_api_records_trade_and_returns_snapshot(tmp_path):
     import app as app_module
     from drawdown.ledger import Ledger
