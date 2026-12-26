@@ -1,0 +1,27 @@
+"""Replace the bundled prices with fresh ones from Yahoo Finance.
+
+    python fetch.py --market ^NSEI RELIANCE.NS TCS.NS INFY.NS HDFCBANK.NS ITC.NS
+    python fetch.py --market SPY AAPL MSFT JPM
+"""
+import argparse
+from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument("tickers", nargs="+")
+ap.add_argument("--market", default="SPY", help="index or fund to compare against")
+ap.add_argument("--start", default="2012-01-01")
+a = ap.parse_args()
+
+import yfinance as yf  # noqa: E402
+
+wanted = [*a.tickers, a.market]
+close = yf.download(wanted, start=a.start, auto_adjust=True)["Close"]
+missing = [t for t in wanted if t not in close or close[t].dropna().empty]
+if missing:
+    raise SystemExit(f"Yahoo returned nothing for: {', '.join(missing)}. Nothing was changed.")
+close = close[wanted].rename(columns={a.market: "MARKET"}).ffill().dropna()
+if len(close) < 1500:
+    raise SystemExit(f"Only {len(close)} days are shared by all tickers; at least 1500 are needed. Nothing was changed.")
+close.index.name = "date"
+close.round(4).to_csv(Path(__file__).parent / "data" / "prices.csv")
+print(f"Saved {len(close)} days for {len(a.tickers)} stocks. Restart app.py to use them.")
