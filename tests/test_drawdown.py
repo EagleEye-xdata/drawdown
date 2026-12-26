@@ -148,6 +148,14 @@ def test_optimization_api_returns_selected_method_and_weights():
     assert sum(payload["weights"].values()) == pytest.approx(1)
 
 
+def test_bond_and_option_instrument_analytics():
+    from drawdown.instruments import bond_metrics, option_greeks
+    bond = bond_metrics(1_000_000, .05, 5, .04)
+    assert bond["price"] > 1_000_000 and bond["dv01"] > 0
+    option = option_greeks(100, 100, .04, .2, 1, "call")
+    assert option["price"] > 0 and 0 < option["delta"] < 1 and option["gamma"] > 0
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
