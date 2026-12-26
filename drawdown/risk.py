@@ -62,6 +62,33 @@ def monte_carlo_var_es(returns: np.ndarray, level: float = 0.99, simulations: in
     return var_es(simulated, level)
 
 
+def var_attribution(returns: pd.DataFrame, weights: np.ndarray, level: float = 0.99) -> list[dict]:
+    """Parametric VaR marginal, component, and leave-one-out incremental attribution."""
+    values = returns.to_numpy(dtype=float)
+    mean = values.mean(axis=0)
+    cov = np.cov(values, rowvar=False, ddof=1)
+    portfolio_returns = values @ weights
+    portfolio_var = parametric_var_es(portfolio_returns, level)[0]
+    port_sigma = float(portfolio_returns.std(ddof=1))
+    if port_sigma <= np.finfo(float).eps:
+        marginal = np.zeros_like(weights)
+    else:
+        marginal = float(stats.norm.ppf(level)) * (cov @ weights) / port_sigma - mean
+    output = []
+    for index, weight in enumerate(weights):
+        remaining = weights.copy()
+        remaining[index] = 0.0
+        remaining /= remaining.sum()
+        without_var = parametric_var_es(values @ remaining, level)[0]
+        output.append({
+            "ticker": returns.columns[index],
+            "marginal_var": float(marginal[index]),
+            "component_var": float(weight * marginal[index]),
+            "incremental_var": float(portfolio_var - without_var),
+        })
+    return output
+
+
 def rolling_var(returns: pd.Series, level: float = 0.99, window: int = 500, decay: float = 0.94) -> pd.DataFrame:
     """One-day-ahead VaR two ways. Each forecast uses only days strictly before the one it is for."""
     hist = -returns.rolling(window).quantile(1 - level).shift(1)
@@ -166,4 +193,5 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
             {"name": "monte_carlo_normal", "var": monte_carlo_var, "expected_shortfall": monte_carlo_es,
              "methodology": "20,000 seeded normal draws", "limitations": "Simulation inherits normal assumption"},
         ],
+        "var_attribution": var_attribution(recent, w, level),
     }

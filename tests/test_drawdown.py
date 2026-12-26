@@ -42,6 +42,17 @@ def test_parametric_and_monte_carlo_risk_models_are_finite_and_reproducible():
     assert first == second
 
 
+def test_var_attribution_has_component_sum_and_incremental_positions():
+    frame = market(900, k=3).drop(columns="MARKET")
+    weights = np.array([.5, .3, .2])
+    rows = risk.var_attribution(frame.pct_change().dropna(), weights)
+    assert len(rows) == 3
+    assert sum(row["component_var"] for row in rows) == pytest.approx(
+        risk.parametric_var_es(frame.pct_change().dropna().to_numpy() @ weights)[0], abs=1e-9
+    )
+    assert all(np.isfinite(row["marginal_var"]) for row in rows)
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
