@@ -1,7 +1,7 @@
 """Web app.  python app.py  then open http://127.0.0.1:8002"""
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import pandas as pd
 import uvicorn
@@ -12,9 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from drawdown import forecast, risk
+from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
 app = FastAPI(title="Drawdown")
+ledger = Ledger(HERE / "data" / "ledger.sqlite3")
 
 
 @app.middleware("http")
@@ -69,6 +71,15 @@ class PreTrade(BaseModel):
     notional: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
     portfolio_value: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 10_000_000
     sector_limit: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)] = .40
+
+
+class Trade(BaseModel):
+    ticker: str
+    side: Literal["BUY", "SELL"]
+    quantity: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    price: Annotated[float | None, Field(gt=0, le=1e9, allow_inf_nan=False)] = None
+    fees: Annotated[float, Field(ge=0, le=1e9, allow_inf_nan=False)] = 0
+    trade_date: str | None = None
 
 
 SECTORS = {
@@ -163,6 +174,32 @@ def pre_trade(p: PreTrade):
         "decision": "REQUIRES_APPROVAL" if breach else "APPROVED_SIMULATION",
         "explanation": f"{sector} exposure is {after_sectors.get(sector, 0):.1%} after the trade against a {p.sector_limit:.1%} limit.",
     }
+
+
+@app.get("/api/ledger/transactions")
+def ledger_transactions():
+    return {"transactions": ledger.transactions()}
+
+
+@app.post("/api/ledger/transactions")
+def create_trade(trade: Trade):
+    ticker = trade.ticker.upper()
+    if ticker not in set(tickers()):
+        raise HTTPException(400, f"No price history for {ticker}.")
+    price = trade.price if trade.price is not None else float(prices().iloc[-1][ticker])
+    try:
+        return ledger.record(ticker, trade.side, trade.quantity, price, trade.fees, trade.trade_date)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.get("/api/portfolio/snapshot")
+def portfolio_snapshot():
+    latest = {ticker: float(prices().iloc[-1][ticker]) for ticker in tickers()}
+    try:
+        return ledger.snapshot(latest)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
 
 
 @lru_cache(maxsize=1)

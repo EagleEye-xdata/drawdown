@@ -77,6 +77,20 @@ def test_ledger_tracks_cash_positions_and_pnl(tmp_path):
     assert snapshot["unrealized_pnl"] > 0
 
 
+def test_ledger_api_records_trade_and_returns_snapshot(tmp_path):
+    import app as app_module
+    from drawdown.ledger import Ledger
+    from fastapi.testclient import TestClient
+    app_module.ledger = Ledger(tmp_path / "api-ledger.sqlite3")
+    client = TestClient(app_module.app)
+    response = client.post("/api/ledger/transactions", json={"ticker": "AAPL", "side": "BUY", "quantity": 10, "price": 100})
+    assert response.status_code == 200
+    snapshot = client.get("/api/portfolio/snapshot").json()
+    assert snapshot["positions"][0]["ticker"] == "AAPL"
+    assert snapshot["positions"][0]["quantity"] == 10
+    assert client.get("/api/ledger/transactions").json()["transactions"][0]["side"] == "BUY"
+
+
 def test_var_forecast_never_uses_the_day_it_predicts():
     r = series(rng.normal(0, .01, 900))
     before = risk.rolling_var(r)
