@@ -48,6 +48,12 @@ def test_christoffersen_spots_clusters():
     assert risk.christoffersen(spread) > .05 and risk.christoffersen(runs) < .001
 
 
+def test_backtest_handles_insufficient_history():
+    result = risk.backtest_var(series([.01, -.01]), .99)
+    assert result["historical"]["days"] == 0
+    assert result["historical"]["p_rate"] == 1.0
+
+
 def market(n=1800, k=4, signal=0.0):
     r = rng.normal(.0002, .01, (n, k + 1))
     for i in range(1, n):  # optional momentum, so the evaluator has something real to find
@@ -87,3 +93,14 @@ def test_api():
     assert c.post("/api/risk", json={"weights": {"NOPE": 1}}).status_code == 400
     assert c.post("/api/risk", json={"weights": {"AAPL": 0}}).status_code == 400
     assert c.post("/api/risk", json={"weights": {"AAPL": -1, "JNJ": 2}}).status_code == 422
+
+
+def test_api_health_and_structured_validation_error():
+    from fastapi.testclient import TestClient
+    from app import app
+    c = TestClient(app)
+    health = c.get("/healthz")
+    assert health.status_code == 200 and health.json()["status"] == "ok"
+    error = c.post("/api/risk", json={"weights": {"AAPL": -1}})
+    assert error.status_code == 422
+    assert error.json()["error"]["code"] == "VALIDATION_ERROR"

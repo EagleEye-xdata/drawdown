@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Drawdown: what could this portfolio lose?</title>
+<title>Drawdown: what could this portfolio lose?</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <style>
 @font-face{font-family:Archivo;src:url(/static/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%}
 :root{--air:#fff;--shallow:#cfe8ec;--sea:#0f7083;--deep:#073a4a;--ink:#06262f;--coral:#d63a2f;--rule:#c4d8dc;--soft:#46656d}
@@ -36,17 +36,21 @@ thead th{font-weight:600;color:var(--soft);vertical-align:bottom}
 .pair b{grid-row:span 2}.bar{display:flex;align-items:center;gap:.6rem}.bar i{display:block;height:.75rem;min-width:2px;background:var(--sea)}.bar.r i{background:var(--coral)}
 .key span{display:inline-flex;align-items:center;gap:.4rem;margin-right:1.2rem}.key i{width:.9rem;height:.75rem;background:var(--sea)}.key .r i{background:var(--coral)}
 .verdict{font-stretch:85%;font-weight:720;font-size:1.45rem;line-height:1.2;max-width:26ch;margin:.3rem 0 1rem}
+.skip{position:absolute;left:-9999px;top:auto}.skip:focus{left:1rem;top:1rem;z-index:2;background:#fff;color:var(--deep);padding:.7rem 1rem;border:2px solid var(--coral)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 #cor td,#cor th{text-align:center;padding:.4rem;border:1px solid #fff;min-width:3.1rem}
 #err{color:var(--coral);font-weight:600}
 @media(max-width:800px){.cols{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:1fr 1fr}.top{grid-template-columns:1fr}}
 </style></head><body>
+<a class="skip" href="#content">Skip to analysis</a>
 <header class="wrap top"><div class="brand">Drawdown</div>
-<div><h1 id="head">How far under water could you go?</h1><p id="sub"></p></div></header>
+<div><h1 id="head" aria-live="polite">How far under water could you go?</h1><p id="sub" aria-live="polite"></p></div></header>
 <svg id="under" role="img" aria-label="How far the portfolio was below its previous peak over time" preserveAspectRatio="none"></svg>
 <div class="sea"><dl class="wrap facts" id="facts"></dl></div>
-<main class="wrap">
+<p id="status" class="sr-only" role="status" aria-live="polite"></p>
+<main class="wrap" id="content">
 <div class="cols"><section><h2>Your portfolio</h2><p class="note">Slide to change the mix. Weights are rescaled to 100%.</p>
-<div class="mix" id="mix"></div><p><select id="add" aria-label="Add a stock"></select></p><p id="err" role="alert"></p></section>
+<div class="mix" id="mix"></div><p><label class="sr-only" for="add">Add a stock</label><select id="add"></select></p><p id="err" role="alert" aria-live="assertive"></p></section>
 <section><h2>Where the risk really comes from</h2><p>A stock's share of the risk is rarely its share of the money. This counts how the stocks move together, so the red bars add up to exactly 100%.</p>
 <p class="key"><span><i></i>Share of money</span><span class="r"><i></i>Share of risk</span></p><div id="share"></div></section></div>
 <div class="cols"><section><h2>In past crises</h2><p>What this mix would have done, using actual prices from those weeks.</p><div class="scroll"><table id="crises"></table></div></section>
@@ -77,6 +81,7 @@ async function load(){
   draw(d);
 }
 function draw(d){
+  $("status").textContent="Portfolio analysis updated.";
   $("head").textContent=`At its worst, down ${pc(-d.max_drawdown,0)}`;
   $("sub").textContent=`It fell from a peak in ${day(d.peak)} to a low in ${day(d.trough)}, and ${d.recovered?"was back at its old high in "+day(d.recovered):"had not recovered by "+day(d.to)}.`;
   const u=d.underwater,W=1000,H=400,worst=Math.min(...u.map(p=>p[1])),floor=worst*1.18||-.01,X=i=>i/(u.length-1)*W,Y=v=>v/floor*H,step=worst<-.45?.2:worst<-.2?.1:.05;
@@ -87,10 +92,10 @@ function draw(d){
   $("facts").innerHTML=[["Bad day limit",pc(d.var),"99 days in 100 lost less than this"],["Average loss beyond it",pc(d.expected_shortfall),"on the worst 1 day in 100"],["Yearly swing",pc(d.volatility),"volatility over the last two years"],["Growth a year",pc(d.growth_per_year),`${d.from.slice(0,4)} to ${d.to.slice(0,4)}, before costs`]].map(([a,b,c])=>`<div><dt>${a}</dt><dd>${b}<small>${c}</small></dd></div>`).join("");
   const m=Math.max(...d.holdings.flatMap(h=>[h.weight,Math.abs(h.risk_share)]));
   $("share").innerHTML=d.holdings.map(h=>`<div class="pair"><b>${esc(h.ticker)}</b><span class="bar"><i style="width:${h.weight/m*78}%"></i>${pc(h.weight,0)}</span><span class="bar r"><i style="width:${Math.abs(h.risk_share)/m*78}%"></i>${pc(h.risk_share,0)}${h.risk_share<0?" (lowers risk)":""}</span></div>`).join("");
-  $("crises").innerHTML="<thead><tr><th>Period<th>This mix<th>Market</thead>"+d.crises.map(c=>`<tr><td>${c.name}<td>${pc(c.portfolio)}<td>${c.market==null?"":pc(c.market)}`).join("");
-  const n=d.correlation.names;$("cor").innerHTML="<tr><th></th>"+n.map(x=>`<th scope="col">${esc(x)}</th>`).join("")+"</tr>"+d.correlation.matrix.map((r,i)=>`<tr><th scope="row">${esc(n[i])}</th>${r.map(v=>`<td style="background:rgba(15,112,131,${Math.max(0,v).toFixed(2)});color:${v>.62?"#fff":"#06262f"}">${v.toFixed(2)}</td>`).join("")}</tr>`).join("");
-  const b=d.var_backtest,ok=x=>x.p_rate>.05&&x.p_clustering>.05,row=(l,x)=>`<tr><td>${l}<td>${x.breaches} of ${x.days}<td>${Math.round(x.expected)}<td>${x.p_rate>.05?"Right":"Wrong"} rate, ${x.p_clustering>.05?"no clusters":"clustered"}`;
-  $("bt").innerHTML="<thead><tr><th>Method<th>Times broken<th>Expected<th>Test result</thead>"+row("Past returns",b.historical)+row("Past returns, scaled by current volatility",b.volatility_scaled);
+  $("crises").innerHTML="<caption class='sr-only'>Portfolio and market performance during past crises</caption><thead><tr><th scope='col'>Period</th><th scope='col'>This mix</th><th scope='col'>Market</th></tr></thead><tbody>"+d.crises.map(c=>`<tr><th scope="row">${esc(c.name)}</th><td>${pc(c.portfolio)}</td><td>${c.market==null?"":pc(c.market)}</td></tr>`).join("")+"</tbody>";
+  const n=d.correlation.names;$("cor").innerHTML="<caption class='sr-only'>Pairwise correlation matrix for the selected holdings</caption><thead><tr><th scope='col'></th>"+n.map(x=>`<th scope="col">${esc(x)}</th>`).join("")+"</tr></thead><tbody>"+d.correlation.matrix.map((r,i)=>`<tr><th scope="row">${esc(n[i])}</th>${r.map(v=>`<td style="background:rgba(15,112,131,${Math.max(0,v).toFixed(2)});color:${v>.62?"#fff":"#06262f"}">${v.toFixed(2)}</td>`).join("")}</tr>`).join("")+"</tbody>";
+  const b=d.var_backtest,ok=x=>x.p_rate>.05&&x.p_clustering>.05,row=(l,x)=>`<tr><th scope="row">${l}</th><td>${x.breaches} of ${x.days}</td><td>${Math.round(x.expected)}</td><td>${x.p_rate>.05?"Right":"Wrong"} rate, ${x.p_clustering>.05?"no clusters":"clustered"}</td></tr>`;
+  $("bt").innerHTML="<caption class='sr-only'>Value at risk backtest results</caption><thead><tr><th scope='col'>Method</th><th scope='col'>Times broken</th><th scope='col'>Expected</th><th scope='col'>Test result</th></tr></thead><tbody>"+row("Past returns",b.historical)+row("Past returns, scaled by current volatility",b.volatility_scaled)+"</tbody>";
   $("btnote").textContent=ok(b.volatility_scaled)&&!ok(b.historical)?"Plain past returns react too slowly when markets turn rough. Scaling by current volatility fixes that here.":"Tests: Kupiec for the rate, Christoffersen for clustering, both at the 5% level.";
 }
 function labels(u,floor,step,worst){ // HTML labels, because the chart itself is stretched
@@ -101,13 +106,14 @@ function labels(u,floor,step,worst){ // HTML labels, because the chart itself is
   let last="";u.forEach((p,i)=>{const y=p[0].slice(0,4);if(y!==last&&i>5&&i<u.length*.97&&(+y)%(w<700?4:2)===0)put(y,i/(u.length-1)*w,T+h-26,"#b5d8df");last=y});
 }
 let lastD;const _draw=draw;draw=d=>{lastD=d;_draw(d)};addEventListener("resize",()=>lastD&&draw(lastD));document.fonts.ready.then(()=>lastD&&draw(lastD));
+$("status").textContent="Loading portfolio analysis.";
 fetch("/api/tickers").then(r=>r.json()).then(t=>{all=t;const pick=["AAPL","MSFT","JPM","XOM","JNJ","PG"].filter(x=>t.includes(x)),w=[30,20,15,15,10,10];(pick.length?pick:t.slice(0,5)).forEach((x,i)=>mix[x]=w[i]);controls();load()}).catch(()=>$("err").textContent="The stock list couldn't be loaded. Check that app.py is running.");
 fetch("/api/forecast").then(r=>{if(!r.ok)throw 0;return r.json()}).then(f=>{
   const win=f.models.filter(m=>m.beats_baseline);
   $("fc").innerHTML=`<p class="verdict">${win.length?win.map(m=>m.name).join(" and ")+" did better than always guessing up":"No. Neither model beat always guessing “up”"}</p>
   <p>${f.predictions.toLocaleString("en")} five-day calls from ${f.from.slice(0,4)} to ${f.to.slice(0,4)}. Each year was predicted by models trained only on earlier years.</p>
-  <div class="scroll"><table><thead><tr><th>Method<th>Calls right<th>Edge (95% range)<th>Growth a year</thead><tr><td>Always guess the usual direction<td>${pc(f.baseline_accuracy)}<td><td>${pc(f.hold_growth_per_year)}
-  ${f.models.map(m=>`<tr><td>${m.name}<td>${pc(m.accuracy)}<td>${pc(m.edge_low)} to ${pc(m.edge_high)}<td>${pc(m.growth_per_year)}`).join("")}</table></div>
+  <div class="scroll"><table><caption class='sr-only'>Forecast model results</caption><thead><tr><th scope='col'>Method</th><th scope='col'>Calls right</th><th scope='col'>Edge (95% range)</th><th scope='col'>Growth a year</th></tr></thead><tbody><tr><th scope='row'>Always guess the usual direction</th><td>${pc(f.baseline_accuracy)}</td><td></td><td>${pc(f.hold_growth_per_year)}</td></tr>
+  ${f.models.map(m=>`<tr><th scope="row">${m.name}</th><td>${pc(m.accuracy)}</td><td>${pc(m.edge_low)} to ${pc(m.edge_high)}</td><td>${pc(m.growth_per_year)}</td></tr>`).join("")}</tbody></table></div>
   <p class="note">An edge range that stays above zero would be real evidence. Growth is after ${f.cost_bps/100}% trading cost for the models.</p>`;
 }).catch(()=>$("fc").innerHTML="<p>The forecast test couldn't run. Check the terminal where app.py is running.</p>");
 </script></body></html>

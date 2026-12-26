@@ -5,8 +5,9 @@ from typing import Annotated
 
 import pandas as pd
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,43 @@ from drawdown import forecast, risk
 
 HERE = Path(__file__).parent
 app = FastAPI(title="Drawdown")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "base-uri 'self'; frame-ancestors 'none'"
+    )
+    return response
+
+
+def error_response(status_code: int, code: str, message: str, details: list[dict] | None = None):
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": {"code": code, "message": message, "details": details or []}},
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_: Request, exc: HTTPException):
+    message = exc.detail if isinstance(exc.detail, str) else "Request failed."
+    return error_response(exc.status_code, "REQUEST_ERROR", message)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError):
+    details = [
+        {"field": ".".join(str(part) for part in error["loc"]), "reason": error["msg"]}
+        for error in exc.errors()
+    ]
+    return error_response(422, "VALIDATION_ERROR", "The request body is invalid.", details)
 
 
 @lru_cache(maxsize=1)
@@ -28,6 +66,11 @@ class Portfolio(BaseModel):
 @app.get("/")
 def home():
     return FileResponse(HERE / "static" / "index.html")
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok", "prices": len(prices()), "latest": str(prices().index[-1].date())}
 
 
 @app.get("/api/tickers")
