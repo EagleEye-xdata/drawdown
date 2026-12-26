@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.optimize import minimize
 from sklearn.covariance import LedoitWolf
 
 YEAR = 252
@@ -72,6 +73,35 @@ def student_t_var_es(returns: np.ndarray, level: float = 0.99) -> tuple[float, f
     quantile = float(stats.t.ppf(tail_probability, df))
     tail_mean = -((df + quantile**2) / (df - 1)) * float(stats.t.pdf(quantile, df)) / tail_probability
     return max(0.0, -(loc + scale * quantile)), max(0.0, -(loc + scale * tail_mean))
+
+
+def garch_volatility(returns: np.ndarray, annualization: int = YEAR) -> float:
+    """Estimate next-day GARCH(1,1) volatility with constrained QMLE."""
+    values = np.asarray(returns, dtype=float)
+    if len(values) < 30:
+        return float(values.std(ddof=1) * np.sqrt(annualization))
+    centered = values - values.mean()
+    variance = float(np.var(centered, ddof=1))
+
+    def objective(params):
+        omega, alpha, beta = params
+        conditional = np.empty(len(centered))
+        conditional[0] = variance
+        for index in range(1, len(centered)):
+            conditional[index] = omega + alpha * centered[index - 1] ** 2 + beta * conditional[index - 1]
+        return float(np.sum(np.log(conditional) + centered**2 / conditional))
+
+    result = minimize(
+        objective,
+        x0=[variance * .05, .08, .88],
+        bounds=[(variance * 1e-8, variance), (1e-6, .3), (1e-6, .999)],
+        constraints={"type": "ineq", "fun": lambda p: .999 - p[1] - p[2]},
+        method="SLSQP",
+        options={"maxiter": 300, "ftol": 1e-12},
+    )
+    omega, alpha, beta = result.x if result.success else (variance * .05, .08, .88)
+    next_variance = omega + alpha * centered[-1] ** 2 + beta * variance
+    return float(np.sqrt(max(next_variance, 0.0) * annualization))
 
 
 def var_attribution(returns: pd.DataFrame, weights: np.ndarray, level: float = 0.99) -> list[dict]:
@@ -199,6 +229,10 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     parametric_var, parametric_es = parametric_var_es(port.to_numpy(), level)
     monte_carlo_var, monte_carlo_es = monte_carlo_var_es(port.to_numpy(), level)
     student_t_var, student_t_es = student_t_var_es(port.to_numpy(), level)
+    garch_sigma = garch_volatility(port.to_numpy(), annualization=1)
+    garch_z = float(stats.norm.ppf(level))
+    garch_var = max(0.0, garch_z * garch_sigma - float(port.mean()))
+    garch_es = max(0.0, garch_sigma * float(stats.norm.pdf(garch_z)) / (1 - level) - float(port.mean()))
     weekly = dd.resample("W").min().dropna()
     crises = []
     for label, (a, b) in CRISES.items():
@@ -229,6 +263,8 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "20,000 seeded normal draws", "limitations": "Simulation inherits normal assumption"},
             {"name": "student_t", "var": student_t_var, "expected_shortfall": student_t_es,
              "methodology": "Fitted Student-t distribution", "limitations": "Fit is sensitive to short samples"},
+            {"name": "garch_normal", "var": garch_var, "expected_shortfall": garch_es,
+             "methodology": "GARCH(1,1) conditional volatility", "limitations": "Normal innovations; fitted to recent history"},
         ],
         "var_attribution": var_attribution(recent, w, level),
         "factor_risk": factor_risk(port.loc[recent.index], factor.loc[recent.index]),
