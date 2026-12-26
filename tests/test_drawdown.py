@@ -43,6 +43,8 @@ def test_parametric_and_monte_carlo_risk_models_are_finite_and_reproducible():
     student_t = risk.student_t_var_es(returns, .99)
     assert all(np.isfinite(value) and value >= 0 for value in student_t)
     assert np.isfinite(risk.garch_volatility(returns)) and risk.garch_volatility(returns) > 0
+    liquidity = risk.liquidity_adjusted_var(returns, .99, liquidation_days=5, market_impact_bps=25)
+    assert liquidity[0] > risk.var_es(returns, .99)[0]
 
 
 def test_var_attribution_has_component_sum_and_incremental_positions():
@@ -215,7 +217,7 @@ def test_api():
     c = TestClient(app)
     r = c.post("/api/risk", json={"weights": {"AAPL": 50, "JNJ": 50}}).json()
     assert sum(h["risk_share"] for h in r["holdings"]) == pytest.approx(1)
-    assert [model["name"] for model in r["risk_models"]] == ["historical", "parametric_normal", "monte_carlo_normal", "student_t", "garch_normal"]
+    assert [model["name"] for model in r["risk_models"]] == ["historical", "parametric_normal", "monte_carlo_normal", "student_t", "garch_normal", "liquidity_adjusted"]
     assert c.post("/api/risk", json={"weights": {"NOPE": 1}}).status_code == 400
     assert c.post("/api/risk", json={"weights": {"AAPL": 0}}).status_code == 400
     assert c.post("/api/risk", json={"weights": {"AAPL": -1, "JNJ": 2}}).status_code == 422

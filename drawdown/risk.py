@@ -75,6 +75,17 @@ def student_t_var_es(returns: np.ndarray, level: float = 0.99) -> tuple[float, f
     return max(0.0, -(loc + scale * quantile)), max(0.0, -(loc + scale * tail_mean))
 
 
+def liquidity_adjusted_var(returns: np.ndarray, level: float = 0.99, liquidation_days: int = 5,
+                           market_impact_bps: float = 25) -> tuple[float, float]:
+    """Scale tail loss by liquidation horizon and add an explicit impact-cost proxy."""
+    if liquidation_days < 1 or market_impact_bps < 0:
+        raise ValueError("liquidation_days must be positive and market_impact_bps cannot be negative")
+    historical_var, historical_es = var_es(returns, level)
+    impact = market_impact_bps / 10_000
+    horizon = np.sqrt(liquidation_days)
+    return float(historical_var * horizon + impact), float(historical_es * horizon + impact)
+
+
 def garch_volatility(returns: np.ndarray, annualization: int = YEAR) -> float:
     """Estimate next-day GARCH(1,1) volatility with constrained QMLE."""
     values = np.asarray(returns, dtype=float)
@@ -229,6 +240,7 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     parametric_var, parametric_es = parametric_var_es(port.to_numpy(), level)
     monte_carlo_var, monte_carlo_es = monte_carlo_var_es(port.to_numpy(), level)
     student_t_var, student_t_es = student_t_var_es(port.to_numpy(), level)
+    liquidity_var, liquidity_es = liquidity_adjusted_var(port.to_numpy(), level)
     garch_sigma = garch_volatility(port.to_numpy(), annualization=1)
     garch_z = float(stats.norm.ppf(level))
     garch_var = max(0.0, garch_z * garch_sigma - float(port.mean()))
@@ -265,6 +277,8 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "Fitted Student-t distribution", "limitations": "Fit is sensitive to short samples"},
             {"name": "garch_normal", "var": garch_var, "expected_shortfall": garch_es,
              "methodology": "GARCH(1,1) conditional volatility", "limitations": "Normal innovations; fitted to recent history"},
+            {"name": "liquidity_adjusted", "var": liquidity_var, "expected_shortfall": liquidity_es,
+             "methodology": "5-day liquidation horizon + 25 bps impact", "limitations": "Impact is a configurable proxy; no volume curve"},
         ],
         "var_attribution": var_attribution(recent, w, level),
         "factor_risk": factor_risk(port.loc[recent.index], factor.loc[recent.index]),
