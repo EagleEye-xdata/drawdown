@@ -62,6 +62,18 @@ def monte_carlo_var_es(returns: np.ndarray, level: float = 0.99, simulations: in
     return var_es(simulated, level)
 
 
+def student_t_var_es(returns: np.ndarray, level: float = 0.99) -> tuple[float, float]:
+    """Student-t VaR and ES fitted to returns, retaining a heavier tail than Normal."""
+    values = np.asarray(returns, dtype=float)
+    df, loc, scale = stats.t.fit(values)
+    if not np.isfinite(scale) or scale <= np.finfo(float).eps or df <= 1:
+        return max(0.0, -float(values.mean())), max(0.0, -float(values.mean()))
+    tail_probability = 1 - level
+    quantile = float(stats.t.ppf(tail_probability, df))
+    tail_mean = -((df + quantile**2) / (df - 1)) * float(stats.t.pdf(quantile, df)) / tail_probability
+    return max(0.0, -(loc + scale * quantile)), max(0.0, -(loc + scale * tail_mean))
+
+
 def var_attribution(returns: pd.DataFrame, weights: np.ndarray, level: float = 0.99) -> list[dict]:
     """Parametric VaR marginal, component, and leave-one-out incremental attribution."""
     values = returns.to_numpy(dtype=float)
@@ -164,6 +176,7 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     var, es = var_es(port.to_numpy(), level)
     parametric_var, parametric_es = parametric_var_es(port.to_numpy(), level)
     monte_carlo_var, monte_carlo_es = monte_carlo_var_es(port.to_numpy(), level)
+    student_t_var, student_t_es = student_t_var_es(port.to_numpy(), level)
     weekly = dd.resample("W").min().dropna()
     crises = []
     for label, (a, b) in CRISES.items():
@@ -192,6 +205,8 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "Normal return assumption", "limitations": "Understates fat tails"},
             {"name": "monte_carlo_normal", "var": monte_carlo_var, "expected_shortfall": monte_carlo_es,
              "methodology": "20,000 seeded normal draws", "limitations": "Simulation inherits normal assumption"},
+            {"name": "student_t", "var": student_t_var, "expected_shortfall": student_t_es,
+             "methodology": "Fitted Student-t distribution", "limitations": "Fit is sensitive to short samples"},
         ],
         "var_attribution": var_attribution(recent, w, level),
     }

@@ -40,6 +40,8 @@ def test_parametric_and_monte_carlo_risk_models_are_finite_and_reproducible():
     second = risk.monte_carlo_var_es(returns, .99, simulations=5_000)
     assert all(np.isfinite(value) and value >= 0 for value in parametric + first)
     assert first == second
+    student_t = risk.student_t_var_es(returns, .99)
+    assert all(np.isfinite(value) and value >= 0 for value in student_t)
 
 
 def test_var_attribution_has_component_sum_and_incremental_positions():
