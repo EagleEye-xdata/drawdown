@@ -9,18 +9,24 @@ from drawdown.risk import YEAR, covariance
 
 
 def _constraints(expected: np.ndarray, target_return: float | None = None,
-                 current: np.ndarray | None = None, max_turnover: float = 2.0):
+                 current: np.ndarray | None = None, max_turnover: float = 2.0,
+                 groups: list[str] | None = None, allocation_limits: dict[str, float] | None = None):
     constraints = [{"type": "eq", "fun": lambda weights: float(weights.sum() - 1)}]
     if target_return is not None:
         constraints.append({"type": "eq", "fun": lambda weights: float(weights @ expected - target_return)})
     if current is not None:
         constraints.append({"type": "ineq", "fun": lambda weights: float(max_turnover - np.abs(weights - current).sum())})
+    for group, limit in (allocation_limits or {}).items():
+        constraints.append({"type": "ineq", "fun": lambda weights, group=group, limit=limit:
+                            float(limit - weights[np.array(groups) == group].sum())})
     return constraints
 
 
 def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target_return: float | None = None,
                      current_weights: np.ndarray | None = None, max_turnover: float = 2.0,
-                     transaction_cost_bps: float = 0.0, expected_override: np.ndarray | None = None) -> np.ndarray:
+                     transaction_cost_bps: float = 0.0, expected_override: np.ndarray | None = None,
+                     allocation_limits: dict[str, float] | None = None,
+                     groups: list[str] | None = None) -> np.ndarray:
     expected = expected_override if expected_override is not None else returns.mean().to_numpy(dtype=float) * YEAR
     cov = covariance(returns)
     count = len(expected)
@@ -66,7 +72,7 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
         raise ValueError("method must be min_variance, max_sharpe, risk_parity, cvar_minimization, black_litterman, or efficient_frontier")
     result = minimize(objective, current_weights if current_weights is not None else initial, method="SLSQP",
                       bounds=[(0.0, 1.0)] * count,
-                      constraints=_constraints(expected, target_return, current_weights, max_turnover),
+                      constraints=_constraints(expected, target_return, current_weights, max_turnover, groups, allocation_limits),
                       options={"maxiter": 500, "ftol": 1e-12})
     if not result.success:
         raise ValueError(f"optimization failed: {result.message}")
@@ -77,7 +83,9 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
 def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min_variance",
                     target_return: float | None = None, current_weights: dict[str, float] | None = None,
                     max_turnover: float = 2.0, transaction_cost_bps: float = 0.0,
-                    views: dict[str, float] | None = None, view_confidence: float = .60) -> dict:
+                    views: dict[str, float] | None = None, view_confidence: float = .60,
+                    allocation_limits: dict[str, float] | None = None,
+                    groups: dict[str, str] | None = None) -> dict:
     returns = prices[tickers].pct_change().dropna()
     split = max(int(len(returns) * .8), 2)
     train, test = returns.iloc[:split], returns.iloc[split:]
@@ -107,7 +115,8 @@ def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min
         else:
             expected_override = equilibrium
     weights = optimize_weights(train, method, target_return, current, max_turnover, transaction_cost_bps,
-                               expected_override)
+                               expected_override, allocation_limits,
+                               [groups.get(ticker, "Other") for ticker in tickers] if groups else None)
     in_sample = train.to_numpy() @ weights
     out_sample = test.to_numpy() @ weights
 

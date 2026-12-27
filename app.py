@@ -115,6 +115,7 @@ class OptimizationRequest(BaseModel):
     transaction_cost_bps: Annotated[float, Field(ge=0, le=10_000, allow_inf_nan=False)] = 0.0
     views: dict[str, Annotated[float, Field(gt=-1, lt=10, allow_inf_nan=False)]] | None = None
     view_confidence: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)] = .60
+    sector_limits: dict[str, Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]] | None = None
 
 
 class BondRequest(BaseModel):
@@ -315,7 +316,8 @@ def optimization(request: OptimizationRequest):
     try:
         return portfolio_opt.optimize_report(prices(), selected, request.method, request.target_return,
                                              request.current_weights, request.max_turnover,
-                                             request.transaction_cost_bps, request.views, request.view_confidence)
+                                             request.transaction_cost_bps, request.views, request.view_confidence,
+                                             request.sector_limits, {ticker: SECTORS.get(ticker, "Other") for ticker in selected})
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 

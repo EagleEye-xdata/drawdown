@@ -187,6 +187,18 @@ def test_black_litterman_optimization_accepts_views():
     assert sum(payload["weights"].values()) == pytest.approx(1)
 
 
+def test_optimization_enforces_sector_limits():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).post("/api/optimization", json={
+        "tickers": ["AAPL", "MSFT", "JNJ"], "method": "min_variance",
+        "sector_limits": {"Technology": .4},
+    })
+    assert response.status_code == 200
+    payload = response.json()["weights"]
+    assert payload.get("AAPL", 0) + payload.get("MSFT", 0) <= .4 + 1e-6
+
+
 def test_bond_and_option_instrument_analytics():
     from drawdown.instruments import bond_metrics, option_greeks
     bond = bond_metrics(1_000_000, .05, 5, .04)
