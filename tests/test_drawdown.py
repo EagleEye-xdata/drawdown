@@ -218,6 +218,19 @@ def test_futures_and_fx_instrument_analytics_api():
     assert fx.status_code == 200 and fx.json()["shock_pnl"] == pytest.approx(54_000)
 
 
+def test_risk_alerts_return_limit_breaches():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).post("/api/risk-alerts", json={
+        "weights": {"AAPL": 80, "JNJ": 20}, "var_limit": .00001,
+        "sector_limits": {"Technology": .4},
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "breached"
+    assert {alert["code"] for alert in payload["alerts"]} >= {"VAR_LIMIT_BREACH", "SECTOR_LIMIT_BREACH"}
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app

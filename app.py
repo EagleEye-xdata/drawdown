@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import forecast, instruments, market_data, portfolio_opt, risk, stress
+from drawdown import alerts, forecast, instruments, market_data, portfolio_opt, risk, stress
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -146,6 +146,13 @@ class FxRequest(BaseModel):
     notional: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)]
     fx_rate: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
     shock: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
+
+
+class RiskAlertRequest(BaseModel):
+    weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    var_limit: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .05
+    drawdown_limit: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .20
+    sector_limits: dict[str, Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]] | None = None
 
 
 SECTORS = {
@@ -352,6 +359,18 @@ def fx_analytics(request: FxRequest):
         return instruments.fx_exposure(**request.model_dump())
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/risk-alerts")
+def risk_alerts(request: RiskAlertRequest):
+    unknown = sorted(set(request.weights) - set(tickers()))
+    if unknown:
+        raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
+    if sum(request.weights.values()) <= 0:
+        raise HTTPException(400, "Give at least one stock a weight above zero.")
+    report = risk.analyse(prices(), request.weights)
+    return alerts.evaluate(report, request.weights, SECTORS, request.var_limit,
+                           request.drawdown_limit, request.sector_limits)
 
 
 @app.get("/api/ledger/transactions")
