@@ -34,18 +34,26 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
         target = volatility / count
         return float(((contributions - target) ** 2).sum())
 
+    def cvar(weights):
+        losses = -(returns.to_numpy(dtype=float) @ weights)
+        threshold = np.quantile(losses, .95)
+        tail = losses[losses >= threshold]
+        return float(tail.mean() if len(tail) else threshold)
+
     if method == "min_variance":
         objective = variance
     elif method == "max_sharpe":
         objective = negative_sharpe
     elif method == "risk_parity":
         objective = risk_parity
+    elif method == "cvar_minimization":
+        objective = cvar
     elif method == "efficient_frontier":
         if target_return is None:
             raise ValueError("target_return is required for efficient_frontier")
         objective = variance
     else:
-        raise ValueError("method must be min_variance, max_sharpe, risk_parity, or efficient_frontier")
+        raise ValueError("method must be min_variance, max_sharpe, risk_parity, cvar_minimization, or efficient_frontier")
     result = minimize(objective, initial, method="SLSQP", bounds=[(0.0, 1.0)] * count,
                       constraints=_constraints(expected, target_return),
                       options={"maxiter": 500, "ftol": 1e-12})

@@ -148,6 +148,18 @@ def test_optimization_api_returns_selected_method_and_weights():
     assert sum(payload["weights"].values()) == pytest.approx(1)
 
 
+def test_cvar_optimization_api_returns_constrained_weights():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).post("/api/optimization", json={
+        "tickers": ["AAPL", "JNJ", "MSFT"], "method": "cvar_minimization",
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["method"] == "cvar_minimization"
+    assert sum(payload["weights"].values()) == pytest.approx(1)
+
+
 def test_bond_and_option_instrument_analytics():
     from drawdown.instruments import bond_metrics, option_greeks
     bond = bond_metrics(1_000_000, .05, 5, .04)

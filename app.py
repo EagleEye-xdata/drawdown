@@ -107,7 +107,7 @@ class ReverseStressRequest(BaseModel):
 
 class OptimizationRequest(BaseModel):
     tickers: list[str] | None = None
-    method: Literal["min_variance", "max_sharpe", "risk_parity", "efficient_frontier"] = "min_variance"
+    method: Literal["min_variance", "max_sharpe", "risk_parity", "cvar_minimization", "efficient_frontier"] = "min_variance"
     target_return: Annotated[float | None, Field(gt=-1, lt=10, allow_inf_nan=False)] = None
 
 
