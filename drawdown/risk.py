@@ -185,6 +185,32 @@ def factor_risk(portfolio_returns: pd.Series, factor_returns: pd.Series) -> dict
     }
 
 
+def factor_model_var(portfolio_returns: pd.Series, factor_returns: pd.Series,
+                     level: float = 0.99) -> dict:
+    """Normal factor VaR split into market-driven and idiosyncratic components."""
+    aligned = pd.concat([portfolio_returns, factor_returns], axis=1).dropna()
+    portfolio = aligned.iloc[:, 0].to_numpy(dtype=float)
+    factor = aligned.iloc[:, 1].to_numpy(dtype=float)
+    if len(portfolio) < 2:
+        return {"status": "insufficient_data", "var": 0.0, "expected_shortfall": 0.0,
+                "factor_component": 0.0, "idiosyncratic_component": 0.0, "beta": 0.0}
+    factor_variance = float(np.var(factor, ddof=1))
+    if factor_variance <= np.finfo(float).eps:
+        beta = 0.0
+    else:
+        beta = float(np.cov(portfolio, factor, ddof=1)[0, 1] / factor_variance)
+    residual = portfolio - beta * factor
+    factor_sigma = abs(beta) * float(np.std(factor, ddof=1))
+    residual_sigma = float(np.std(residual, ddof=1))
+    sigma = float(np.sqrt(factor_sigma**2 + residual_sigma**2))
+    z = float(stats.norm.ppf(level))
+    mean = float(portfolio.mean())
+    return {"status": "validated", "var": max(0.0, z * sigma - mean),
+            "expected_shortfall": max(0.0, sigma * float(stats.norm.pdf(z)) / (1 - level) - mean),
+            "factor_component": z * factor_sigma, "idiosyncratic_component": z * residual_sigma,
+            "beta": beta}
+
+
 def rolling_var(returns: pd.Series, level: float = 0.99, window: int = 500, decay: float = 0.94) -> pd.DataFrame:
     """One-day-ahead VaR two ways. Each forecast uses only days strictly before the one it is for."""
     hist = -returns.rolling(window).quantile(1 - level).shift(1)
@@ -268,6 +294,7 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     garch_z = float(stats.norm.ppf(level))
     garch_var = max(0.0, garch_z * garch_sigma - float(port.mean()))
     garch_es = max(0.0, garch_sigma * float(stats.norm.pdf(garch_z)) / (1 - level) - float(port.mean()))
+    factor_var = factor_model_var(port.loc[recent.index], factor.loc[recent.index], level)
     weekly = dd.resample("W").min().dropna()
     crises = []
     for label, (a, b) in CRISES.items():
@@ -304,7 +331,9 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "5-day liquidation horizon + 25 bps impact", "limitations": "Impact is a configurable proxy; no volume curve"},
             {"name": "evt_gpd", "var": evt_var, "expected_shortfall": evt_es,
              "methodology": "Peaks-over-threshold Generalized Pareto tail", "limitations": "Needs enough independent tail exceedances"},
+            {"name": "factor_market", "var": factor_var["var"], "expected_shortfall": factor_var["expected_shortfall"],
+             "methodology": "Single-market-factor regression", "limitations": "Omits sector, rates, FX, and other factors"},
         ],
         "var_attribution": var_attribution(recent, w, level),
-        "factor_risk": factor_risk(port.loc[recent.index], factor.loc[recent.index]),
+        "factor_risk": {**factor_risk(port.loc[recent.index], factor.loc[recent.index]), "var_model": factor_var},
     }
