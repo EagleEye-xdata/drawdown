@@ -231,6 +231,25 @@ def test_risk_alerts_return_limit_breaches():
     assert {alert["code"] for alert in payload["alerts"]} >= {"VAR_LIMIT_BREACH", "SECTOR_LIMIT_BREACH"}
 
 
+def test_auth_is_disabled_for_local_development_by_default(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    response = TestClient(app).get("/api/auth/me")
+    assert response.status_code == 200
+    assert response.json() == {"role": "local", "authentication_enabled": False}
+
+
+def test_auth_requires_key_and_enforces_roles(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.setenv("DRAWDOWN_API_KEYS", "risk-key:risk_manager,trader-key:trader")
+    client = TestClient(app)
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me", headers={"X-API-Key": "trader-key"}).json()["role"] == "trader"
+    assert client.post("/api/approvals/missing", json={"status": "APPROVED"}, headers={"X-API-Key": "trader-key"}).status_code == 403
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app

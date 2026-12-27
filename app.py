@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import alerts, forecast, instruments, market_data, portfolio_opt, risk, stress
+from drawdown import alerts, auth, forecast, instruments, market_data, portfolio_opt, risk, stress
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -172,6 +172,11 @@ def home():
 @app.get("/healthz")
 def healthz():
     return {"status": "ok", "prices": len(prices()), "latest": str(prices().index[-1].date())}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    return {"role": auth.current_role(request), "authentication_enabled": bool(auth._configured_keys())}
 
 
 @app.get("/api/tickers")
@@ -394,7 +399,8 @@ def approvals():
 
 
 @app.post("/api/approvals/{approval_id}")
-def decide_approval(approval_id: str, decision: ApprovalDecision):
+def decide_approval(approval_id: str, decision: ApprovalDecision, request: Request):
+    auth.require_role(request, {"risk_manager", "admin"})
     try:
         return ledger.decide_approval(approval_id, decision.status, decision.reviewer, decision.comment)
     except ValueError as error:
@@ -402,7 +408,8 @@ def decide_approval(approval_id: str, decision: ApprovalDecision):
 
 
 @app.post("/api/ledger/transactions")
-def create_trade(trade: Trade):
+def create_trade(trade: Trade, request: Request):
+    auth.require_role(request, {"trader", "analyst", "admin"})
     ticker = trade.ticker.upper()
     if ticker not in set(tickers()):
         raise HTTPException(400, f"No price history for {ticker}.")
