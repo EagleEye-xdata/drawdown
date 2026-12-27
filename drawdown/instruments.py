@@ -46,3 +46,19 @@ def option_greeks(spot: float, strike: float, rate: float, volatility: float, ti
     theta += (-rate * strike * discount * norm.cdf(d2)) if option_type == "call" else (rate * strike * discount * norm.cdf(-d2))
     return {"price": price, "delta": delta, "gamma": gamma, "vega": vega,
             "theta": theta, "rho": rho}
+
+
+def futures_margin(notional: float, initial_margin_rate: float, price_change: float = 0.0) -> dict:
+    if notional <= 0 or not 0 < initial_margin_rate <= 1 or not -1 <= price_change <= 1:
+        raise ValueError("futures inputs are outside supported ranges")
+    return {"notional": notional, "initial_margin": notional * initial_margin_rate,
+            "price_change": price_change, "mark_to_market_pnl": notional * price_change}
+
+
+def fx_exposure(notional: float, fx_rate: float, shock: float = 0.0) -> dict:
+    if notional <= 0 or fx_rate <= 0 or not -1 <= shock <= 1:
+        raise ValueError("FX inputs are outside supported ranges")
+    return {"notional": notional, "fx_rate": fx_rate, "shock": shock,
+            "base_currency_value": notional * fx_rate,
+            "shocked_value": notional * fx_rate * (1 + shock),
+            "shock_pnl": notional * fx_rate * shock}

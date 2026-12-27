@@ -135,6 +135,18 @@ class OptionRequest(BaseModel):
     dividend_yield: Annotated[float, Field(ge=0, le=10, allow_inf_nan=False)] = 0
 
 
+class FuturesRequest(BaseModel):
+    notional: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)]
+    initial_margin_rate: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]
+    price_change: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
+
+
+class FxRequest(BaseModel):
+    notional: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)]
+    fx_rate: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+    shock: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
+
+
 SECTORS = {
     "AAPL": "Technology", "AMD": "Technology", "MSFT": "Technology",
     "BAC": "Financials", "JPM": "Financials", "CVX": "Energy", "XOM": "Energy", "RRC": "Energy",
@@ -320,6 +332,22 @@ def bond_analytics(request: BondRequest):
 def option_analytics(request: OptionRequest):
     try:
         return instruments.option_greeks(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/futures")
+def futures_analytics(request: FuturesRequest):
+    try:
+        return instruments.futures_margin(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/fx")
+def fx_analytics(request: FxRequest):
+    try:
+        return instruments.fx_exposure(**request.model_dump())
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 

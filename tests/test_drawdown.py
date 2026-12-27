@@ -195,6 +195,17 @@ def test_bond_and_option_instrument_analytics():
     assert option["price"] > 0 and 0 < option["delta"] < 1 and option["gamma"] > 0
 
 
+def test_futures_and_fx_instrument_analytics_api():
+    from fastapi.testclient import TestClient
+    from app import app
+    client = TestClient(app)
+    futures = client.post("/api/instruments/futures", json={"notional": 1_000_000, "initial_margin_rate": .12, "price_change": -.03})
+    fx = client.post("/api/instruments/fx", json={"notional": 1_000_000, "fx_rate": 1.08, "shock": .05})
+    assert futures.status_code == 200 and futures.json()["initial_margin"] == pytest.approx(120_000)
+    assert futures.json()["mark_to_market_pnl"] == pytest.approx(-30_000)
+    assert fx.status_code == 200 and fx.json()["shock_pnl"] == pytest.approx(54_000)
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app
