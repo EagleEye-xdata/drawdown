@@ -20,8 +20,8 @@ def _constraints(expected: np.ndarray, target_return: float | None = None,
 
 def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target_return: float | None = None,
                      current_weights: np.ndarray | None = None, max_turnover: float = 2.0,
-                     transaction_cost_bps: float = 0.0) -> np.ndarray:
-    expected = returns.mean().to_numpy(dtype=float) * YEAR
+                     transaction_cost_bps: float = 0.0, expected_override: np.ndarray | None = None) -> np.ndarray:
+    expected = expected_override if expected_override is not None else returns.mean().to_numpy(dtype=float) * YEAR
     cov = covariance(returns)
     count = len(expected)
     initial = np.full(count, 1 / count)
@@ -56,12 +56,14 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
         objective = lambda weights: risk_parity(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     elif method == "cvar_minimization":
         objective = lambda weights: cvar(weights) + transaction_cost_bps / 10_000 * turnover(weights)
+    elif method == "black_litterman":
+        objective = lambda weights: negative_sharpe(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     elif method == "efficient_frontier":
         if target_return is None:
             raise ValueError("target_return is required for efficient_frontier")
         objective = lambda weights: variance(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     else:
-        raise ValueError("method must be min_variance, max_sharpe, risk_parity, cvar_minimization, or efficient_frontier")
+        raise ValueError("method must be min_variance, max_sharpe, risk_parity, cvar_minimization, black_litterman, or efficient_frontier")
     result = minimize(objective, current_weights if current_weights is not None else initial, method="SLSQP",
                       bounds=[(0.0, 1.0)] * count,
                       constraints=_constraints(expected, target_return, current_weights, max_turnover),
@@ -74,7 +76,8 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
 
 def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min_variance",
                     target_return: float | None = None, current_weights: dict[str, float] | None = None,
-                    max_turnover: float = 2.0, transaction_cost_bps: float = 0.0) -> dict:
+                    max_turnover: float = 2.0, transaction_cost_bps: float = 0.0,
+                    views: dict[str, float] | None = None, view_confidence: float = .60) -> dict:
     returns = prices[tickers].pct_change().dropna()
     split = max(int(len(returns) * .8), 2)
     train, test = returns.iloc[:split], returns.iloc[split:]
@@ -84,7 +87,27 @@ def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min
         if current.sum() <= 0:
             raise ValueError("current_weights must contain a positive allocation")
         current /= current.sum()
-    weights = optimize_weights(train, method, target_return, current, max_turnover, transaction_cost_bps)
+    expected_override = None
+    if method == "black_litterman":
+        cov = covariance(train)
+        prior = current if current is not None else np.full(len(tickers), 1 / len(tickers))
+        tau, risk_aversion = .05, 2.5
+        equilibrium = risk_aversion * cov @ prior
+        view_rows = [(ticker, value) for ticker, value in (views or {}).items() if ticker in tickers]
+        if view_rows:
+            P = np.zeros((len(view_rows), len(tickers)))
+            q = np.zeros(len(view_rows))
+            for row, (ticker, value) in enumerate(view_rows):
+                P[row, tickers.index(ticker)] = 1.0
+                q[row] = value
+            omega = np.diag(np.maximum((1 - view_confidence) * tau * np.diag(cov)[[tickers.index(t) for t, _ in view_rows]], 1e-10))
+            precision = np.linalg.inv(tau * cov)
+            posterior_precision = precision + P.T @ np.linalg.inv(omega) @ P
+            expected_override = np.linalg.solve(posterior_precision, precision @ equilibrium + P.T @ np.linalg.solve(omega, q))
+        else:
+            expected_override = equilibrium
+    weights = optimize_weights(train, method, target_return, current, max_turnover, transaction_cost_bps,
+                               expected_override)
     in_sample = train.to_numpy() @ weights
     out_sample = test.to_numpy() @ weights
 
@@ -99,5 +122,6 @@ def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min
             "rebalance": {"turnover": turnover, "transaction_cost_bps": transaction_cost_bps,
                           "estimated_cost_fraction": turnover * transaction_cost_bps / 10_000,
                           "max_turnover": max_turnover},
+            "views": views or {},
             "in_sample": stats(in_sample), "out_of_sample": stats(out_sample),
             "train_end": str(train.index[-1].date()), "test_start": str(test.index[0].date())}
