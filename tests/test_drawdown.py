@@ -160,6 +160,19 @@ def test_cvar_optimization_api_returns_constrained_weights():
     assert sum(payload["weights"].values()) == pytest.approx(1)
 
 
+def test_optimization_respects_turnover_limit_and_reports_costs():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).post("/api/optimization", json={
+        "tickers": ["AAPL", "JNJ", "MSFT"], "method": "min_variance",
+        "current_weights": {"AAPL": 1}, "max_turnover": .2, "transaction_cost_bps": 15,
+    })
+    assert response.status_code == 200
+    rebalance = response.json()["rebalance"]
+    assert rebalance["turnover"] <= .2 + 1e-6
+    assert rebalance["transaction_cost_bps"] == 15
+
+
 def test_bond_and_option_instrument_analytics():
     from drawdown.instruments import bond_metrics, option_greeks
     bond = bond_metrics(1_000_000, .05, 5, .04)

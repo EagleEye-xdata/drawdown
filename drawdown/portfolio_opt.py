@@ -8,14 +8,19 @@ from scipy.optimize import minimize
 from drawdown.risk import YEAR, covariance
 
 
-def _constraints(expected: np.ndarray, target_return: float | None = None):
+def _constraints(expected: np.ndarray, target_return: float | None = None,
+                 current: np.ndarray | None = None, max_turnover: float = 2.0):
     constraints = [{"type": "eq", "fun": lambda weights: float(weights.sum() - 1)}]
     if target_return is not None:
         constraints.append({"type": "eq", "fun": lambda weights: float(weights @ expected - target_return)})
+    if current is not None:
+        constraints.append({"type": "ineq", "fun": lambda weights: float(max_turnover - np.abs(weights - current).sum())})
     return constraints
 
 
-def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target_return: float | None = None) -> np.ndarray:
+def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target_return: float | None = None,
+                     current_weights: np.ndarray | None = None, max_turnover: float = 2.0,
+                     transaction_cost_bps: float = 0.0) -> np.ndarray:
     expected = returns.mean().to_numpy(dtype=float) * YEAR
     cov = covariance(returns)
     count = len(expected)
@@ -40,22 +45,26 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
         tail = losses[losses >= threshold]
         return float(tail.mean() if len(tail) else threshold)
 
+    def turnover(weights):
+        return float(np.abs(weights - current_weights).sum()) if current_weights is not None else 0.0
+
     if method == "min_variance":
-        objective = variance
+        objective = lambda weights: variance(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     elif method == "max_sharpe":
-        objective = negative_sharpe
+        objective = lambda weights: negative_sharpe(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     elif method == "risk_parity":
-        objective = risk_parity
+        objective = lambda weights: risk_parity(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     elif method == "cvar_minimization":
-        objective = cvar
+        objective = lambda weights: cvar(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     elif method == "efficient_frontier":
         if target_return is None:
             raise ValueError("target_return is required for efficient_frontier")
-        objective = variance
+        objective = lambda weights: variance(weights) + transaction_cost_bps / 10_000 * turnover(weights)
     else:
         raise ValueError("method must be min_variance, max_sharpe, risk_parity, cvar_minimization, or efficient_frontier")
-    result = minimize(objective, initial, method="SLSQP", bounds=[(0.0, 1.0)] * count,
-                      constraints=_constraints(expected, target_return),
+    result = minimize(objective, current_weights if current_weights is not None else initial, method="SLSQP",
+                      bounds=[(0.0, 1.0)] * count,
+                      constraints=_constraints(expected, target_return, current_weights, max_turnover),
                       options={"maxiter": 500, "ftol": 1e-12})
     if not result.success:
         raise ValueError(f"optimization failed: {result.message}")
@@ -64,11 +73,18 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
 
 
 def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min_variance",
-                    target_return: float | None = None) -> dict:
+                    target_return: float | None = None, current_weights: dict[str, float] | None = None,
+                    max_turnover: float = 2.0, transaction_cost_bps: float = 0.0) -> dict:
     returns = prices[tickers].pct_change().dropna()
     split = max(int(len(returns) * .8), 2)
     train, test = returns.iloc[:split], returns.iloc[split:]
-    weights = optimize_weights(train, method, target_return)
+    current = None
+    if current_weights:
+        current = np.array([max(0.0, float(current_weights.get(ticker, 0.0))) for ticker in tickers], dtype=float)
+        if current.sum() <= 0:
+            raise ValueError("current_weights must contain a positive allocation")
+        current /= current.sum()
+    weights = optimize_weights(train, method, target_return, current, max_turnover, transaction_cost_bps)
     in_sample = train.to_numpy() @ weights
     out_sample = test.to_numpy() @ weights
 
@@ -77,7 +93,11 @@ def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min
                 "annual_volatility": float(values.std(ddof=1) * np.sqrt(YEAR)),
                 "sharpe": float(values.mean() / values.std(ddof=1) * np.sqrt(YEAR))}
 
+    turnover = float(np.abs(weights - current).sum()) if current is not None else 0.0
     return {"method": method, "tickers": tickers,
             "weights": {ticker: float(weight) for ticker, weight in zip(tickers, weights) if weight > 1e-6},
+            "rebalance": {"turnover": turnover, "transaction_cost_bps": transaction_cost_bps,
+                          "estimated_cost_fraction": turnover * transaction_cost_bps / 10_000,
+                          "max_turnover": max_turnover},
             "in_sample": stats(in_sample), "out_of_sample": stats(out_sample),
             "train_end": str(train.index[-1].date()), "test_start": str(test.index[0].date())}

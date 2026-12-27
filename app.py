@@ -110,6 +110,9 @@ class OptimizationRequest(BaseModel):
     tickers: list[str] | None = None
     method: Literal["min_variance", "max_sharpe", "risk_parity", "cvar_minimization", "efficient_frontier"] = "min_variance"
     target_return: Annotated[float | None, Field(gt=-1, lt=10, allow_inf_nan=False)] = None
+    current_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]] | None = None
+    max_turnover: Annotated[float, Field(gt=0, le=2, allow_inf_nan=False)] = 2.0
+    transaction_cost_bps: Annotated[float, Field(ge=0, le=10_000, allow_inf_nan=False)] = 0.0
 
 
 class BondRequest(BaseModel):
@@ -296,7 +299,9 @@ def optimization(request: OptimizationRequest):
     if unknown or len(selected) < 2:
         raise HTTPException(400, "Choose at least two tickers with price history.")
     try:
-        return portfolio_opt.optimize_report(prices(), selected, request.method, request.target_return)
+        return portfolio_opt.optimize_report(prices(), selected, request.method, request.target_return,
+                                             request.current_weights, request.max_turnover,
+                                             request.transaction_cost_bps)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
