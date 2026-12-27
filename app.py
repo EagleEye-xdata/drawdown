@@ -1,5 +1,6 @@
 """Web app.  python app.py  then open http://127.0.0.1:8002"""
 from functools import lru_cache
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -159,6 +160,17 @@ def data_metadata():
     metadata = market_data.metadata_for(frame, HERE / "data" / "metadata.json")
     metadata["freshness"] = market_data.freshness(metadata)
     return metadata
+
+
+@app.get("/api/universe")
+def point_in_time_universe(as_of: date | None = None):
+    selected_date = as_of or prices().index[-1].date()
+    members = market_data.point_in_time_universe(HERE / "data" / "universe.csv", selected_date)
+    return {
+        "as_of": selected_date.isoformat(),
+        "coverage": "declared bundled universe; survivor bias remains for this dataset",
+        "members": members,
+    }
 
 
 @app.get("/api/market-pulse")

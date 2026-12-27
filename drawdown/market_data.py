@@ -42,3 +42,10 @@ def freshness(metadata: dict, today: date | None = None, max_age_days: int = 3) 
 def write_metadata(path: str | Path, metadata: dict) -> None:
     payload = {**metadata, "fetched_at": datetime.now(timezone.utc).isoformat()}
     Path(path).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def point_in_time_universe(path: str | Path, as_of: date) -> list[dict]:
+    """Return members active on a date from the declared universe catalog."""
+    frame = pd.read_csv(path, parse_dates=["valid_from", "valid_to"])
+    selected = frame[(frame["valid_from"].dt.date <= as_of) & (frame["valid_to"].dt.date >= as_of)]
+    return selected.drop(columns=["valid_from", "valid_to"]).to_dict(orient="records")

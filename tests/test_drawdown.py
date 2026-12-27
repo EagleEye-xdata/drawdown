@@ -322,3 +322,15 @@ def test_market_data_freshness_marks_recent_data_fresh():
     metadata = {"as_of": "2026-12-27"}
     result = freshness(metadata, today=date(2026, 12, 28), max_age_days=3)
     assert result == {"age_days": 1, "max_age_days": 3, "status": "fresh", "alert": False}
+
+
+def test_point_in_time_universe_returns_dated_membership():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).get("/api/universe?as_of=2022-12-28")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["as_of"] == "2022-12-28"
+    assert "survivor bias" in payload["coverage"]
+    assert any(member["ticker"] == "AAPL" for member in payload["members"])
+    assert all(member["selection_status"] == "bundled_survivor" for member in payload["members"])
