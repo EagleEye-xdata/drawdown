@@ -312,3 +312,13 @@ def test_data_metadata_describes_the_loaded_dataset():
     assert payload["observations"] > 1000
     assert payload["benchmark"] == "MARKET"
     assert "AAPL" in payload["symbols"]
+    assert payload["freshness"]["status"] == "stale"
+    assert payload["freshness"]["alert"] is True
+
+
+def test_market_data_freshness_marks_recent_data_fresh():
+    from datetime import date
+    from drawdown.market_data import freshness
+    metadata = {"as_of": "2026-12-27"}
+    result = freshness(metadata, today=date(2026, 12, 28), max_age_days=3)
+    assert result == {"age_days": 1, "max_age_days": 3, "status": "fresh", "alert": False}

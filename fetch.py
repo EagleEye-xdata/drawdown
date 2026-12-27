@@ -13,6 +13,7 @@ ap.add_argument("--start", default="2012-01-01")
 a = ap.parse_args()
 
 import yfinance as yf  # noqa: E402
+from drawdown.market_data import metadata_for, write_metadata  # noqa: E402
 
 wanted = [*a.tickers, a.market]
 close = yf.download(wanted, start=a.start, auto_adjust=True)["Close"]
@@ -23,5 +24,10 @@ close = close[wanted].rename(columns={a.market: "MARKET"}).ffill().dropna()
 if len(close) < 1500:
     raise SystemExit(f"Only {len(close)} days are shared by all tickers; at least 1500 are needed. Nothing was changed.")
 close.index.name = "date"
-close.round(4).to_csv(Path(__file__).parent / "data" / "prices.csv")
+data_dir = Path(__file__).parent / "data"
+prices_path = data_dir / "prices.csv"
+close.round(4).to_csv(prices_path)
+write_metadata(data_dir / "metadata.json", metadata_for(close, data_dir / "metadata.json",
+                                                       source="Yahoo Finance adjusted close",
+                                                       provider="yfinance"))
 print(f"Saved {len(close)} days for {len(a.tickers)} stocks. Restart app.py to use them.")

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import forecast, instruments, portfolio_opt, risk, stress
+from drawdown import forecast, instruments, market_data, portfolio_opt, risk, stress
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -156,15 +156,9 @@ def tickers():
 @app.get("/api/data-metadata")
 def data_metadata():
     frame = prices()
-    return {
-        "source": "bundled historical prices",
-        "status": "offline",
-        "start_date": str(frame.index[0].date()),
-        "as_of": str(frame.index[-1].date()),
-        "observations": len(frame),
-        "symbols": [column for column in frame.columns if column != "MARKET"],
-        "benchmark": "MARKET" if "MARKET" in frame.columns else frame.columns[-1],
-    }
+    metadata = market_data.metadata_for(frame, HERE / "data" / "metadata.json")
+    metadata["freshness"] = market_data.freshness(metadata)
+    return metadata
 
 
 @app.get("/api/market-pulse")
