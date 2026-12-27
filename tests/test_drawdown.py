@@ -285,3 +285,18 @@ def test_market_pulse_returns_quote_tape_from_bundled_prices():
     assert payload["as_of"] == "2022-12-28"
     assert [item["ticker"] for item in payload["items"]] == ["MARKET", "AAPL", "AMD", "BAC"]
     assert all("day_change" in item and "week_change" in item for item in payload["items"])
+
+
+def test_data_metadata_describes_the_loaded_dataset():
+    from fastapi.testclient import TestClient
+    from app import app
+    c = TestClient(app)
+    response = c.get("/api/data-metadata")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "offline"
+    assert payload["start_date"] == "2007-01-03"
+    assert payload["as_of"] == "2022-12-28"
+    assert payload["observations"] > 1000
+    assert payload["benchmark"] == "MARKET"
+    assert "AAPL" in payload["symbols"]

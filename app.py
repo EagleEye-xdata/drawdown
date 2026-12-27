@@ -153,6 +153,20 @@ def tickers():
     return [c for c in prices().columns if c != "MARKET"]
 
 
+@app.get("/api/data-metadata")
+def data_metadata():
+    frame = prices()
+    return {
+        "source": "bundled historical prices",
+        "status": "offline",
+        "start_date": str(frame.index[0].date()),
+        "as_of": str(frame.index[-1].date()),
+        "observations": len(frame),
+        "symbols": [column for column in frame.columns if column != "MARKET"],
+        "benchmark": "MARKET" if "MARKET" in frame.columns else frame.columns[-1],
+    }
+
+
 @app.get("/api/market-pulse")
 def market_pulse():
     """Return a compact, offline-safe quote tape for the workspace rail."""
