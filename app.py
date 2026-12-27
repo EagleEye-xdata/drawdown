@@ -8,7 +8,7 @@ import pandas as pd
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -235,6 +235,36 @@ def portfolio_risk(p: Portfolio):
     if sum(p.weights.values()) <= 0:
         raise HTTPException(400, "Give at least one stock a weight above zero.")
     return risk.analyse(prices(), p.weights)
+
+
+def _risk_report(weights: dict[str, float], request: Request) -> dict:
+    auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    unknown = sorted(set(weights) - set(tickers()))
+    if unknown:
+        raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
+    if sum(weights.values()) <= 0:
+        raise HTTPException(400, "Give at least one stock a weight above zero.")
+    report = risk.analyse(prices(), weights)
+    return {"report_type": "portfolio-risk", "generated_at": pd.Timestamp.now("UTC").isoformat(),
+            "dataset_as_of": str(prices().index[-1].date()), "weights": weights, "report": report}
+
+
+@app.post("/api/reports/risk.json")
+def export_risk_json(p: Portfolio, request: Request):
+    return _risk_report(p.weights, request)
+
+
+@app.post("/api/reports/risk.csv")
+def export_risk_csv(p: Portfolio, request: Request):
+    payload = _risk_report(p.weights, request)
+    rows = ["model,var,expected_shortfall,methodology,limitations"]
+    rows.extend(
+        f'{model["name"]},{model["var"]},{model["expected_shortfall"]},'
+        f'"{model["methodology"]}","{model["limitations"]}"'
+        for model in payload["report"]["risk_models"]
+    )
+    return Response("\n".join(rows) + "\n", media_type="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=drawdown-risk-report.csv"})
 
 
 @app.post("/api/pre-trade")

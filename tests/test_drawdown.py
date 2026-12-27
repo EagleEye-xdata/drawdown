@@ -250,6 +250,19 @@ def test_auth_requires_key_and_enforces_roles(monkeypatch):
     assert client.post("/api/approvals/missing", json={"status": "APPROVED"}, headers={"X-API-Key": "trader-key"}).status_code == 403
 
 
+def test_risk_report_exports_json_and_csv(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    payload = {"weights": {"AAPL": 60, "JNJ": 40}}
+    report = client.post("/api/reports/risk.json", json=payload)
+    csv = client.post("/api/reports/risk.csv", json=payload)
+    assert report.status_code == 200 and report.json()["report_type"] == "portfolio-risk"
+    assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
+    assert "model,var,expected_shortfall" in csv.text and "historical," in csv.text
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app
