@@ -313,6 +313,20 @@ def test_dividend_and_split_events_update_ledger_snapshot(monkeypatch):
     assert snapshot["event_count"] >= 2
 
 
+def test_reconciliation_reports_position_and_cash_mismatches(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    response = client.post("/api/portfolio/reconciliation", json={
+        "expected_positions": {"AAPL": 999}, "expected_cash": 1,
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "mismatch"
+    assert {mismatch["type"] for mismatch in payload["mismatches"]} >= {"position", "cash"}
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app

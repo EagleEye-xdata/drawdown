@@ -97,6 +97,12 @@ class LedgerEvent(BaseModel):
     trade_date: str | None = None
 
 
+class ReconciliationRequest(BaseModel):
+    expected_positions: dict[str, Annotated[float, Field(ge=0, le=1e12, allow_inf_nan=False)]] = {}
+    expected_cash: Annotated[float, Field(ge=0, le=1e15, allow_inf_nan=False)] = 10_000_000
+    tolerance: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)] = .01
+
+
 class ApprovalDecision(BaseModel):
     status: Literal["APPROVED", "REJECTED"]
     reviewer: str = "senior-risk"
@@ -503,6 +509,23 @@ def portfolio_snapshot():
         return ledger.snapshot(latest)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
+
+
+@app.post("/api/portfolio/reconciliation")
+def reconcile_portfolio(request: ReconciliationRequest):
+    snapshot = portfolio_snapshot()
+    actual_positions = {position["ticker"]: position["quantity"] for position in snapshot["positions"]}
+    mismatches = []
+    for ticker in sorted(set(actual_positions) | set(request.expected_positions)):
+        actual, expected = actual_positions.get(ticker, 0.0), request.expected_positions.get(ticker, 0.0)
+        if abs(actual - expected) > request.tolerance:
+            mismatches.append({"type": "position", "ticker": ticker, "actual": actual, "expected": expected,
+                               "difference": actual - expected})
+    if abs(snapshot["cash"] - request.expected_cash) > request.tolerance:
+        mismatches.append({"type": "cash", "actual": snapshot["cash"], "expected": request.expected_cash,
+                           "difference": snapshot["cash"] - request.expected_cash})
+    return {"status": "matched" if not mismatches else "mismatch", "mismatches": mismatches,
+            "transaction_count": snapshot["transaction_count"], "event_count": snapshot["event_count"]}
 
 
 @lru_cache(maxsize=1)
