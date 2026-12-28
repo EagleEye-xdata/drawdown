@@ -270,6 +270,16 @@ def test_risk_alert_history_persists_evaluations(monkeypatch):
     assert history.json()["events"][0]["event_type"] == "RISK_ALERT_EVALUATION"
 
 
+def test_daily_report_generation_contains_risk_and_validation(tmp_path):
+    from drawdown.reporting import generate_daily_report, write_daily_report
+    frame = market(240, k=3)
+    report = generate_daily_report(frame, {"S0": 50, "S1": 50}, tmp_path / "metadata.json")
+    output = write_daily_report(report, tmp_path / "daily.json")
+    assert output.exists()
+    assert report["report_type"] == "daily-portfolio-risk"
+    assert report["risk"]["var"] >= 0 and report["validation"]["backtests"]
+
+
 def test_auth_is_disabled_for_local_development_by_default(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app
