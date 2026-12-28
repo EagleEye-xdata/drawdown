@@ -496,8 +496,17 @@ def risk_alerts(request: RiskAlertRequest):
     if sum(request.weights.values()) <= 0:
         raise HTTPException(400, "Give at least one stock a weight above zero.")
     report = risk.analyse(prices(), request.weights, factor_map=SECTORS)
-    return alerts.evaluate(report, request.weights, SECTORS, request.var_limit,
-                           request.drawdown_limit, request.sector_limits)
+    result = alerts.evaluate(report, request.weights, SECTORS, request.var_limit,
+                             request.drawdown_limit, request.sector_limits)
+    audit = ledger.audit("RISK_ALERT_EVALUATION", result)
+    return {**result, "audit_id": audit["id"]}
+
+
+@app.get("/api/risk-alert-history")
+def risk_alert_history(request: Request):
+    auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    events = [event for event in ledger.audit_events() if event["event_type"] == "RISK_ALERT_EVALUATION"]
+    return {"events": events}
 
 
 @app.get("/api/ledger/transactions")

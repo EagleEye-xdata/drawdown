@@ -255,6 +255,19 @@ def test_risk_alerts_return_limit_breaches():
     payload = response.json()
     assert payload["status"] == "breached"
     assert {alert["code"] for alert in payload["alerts"]} >= {"VAR_LIMIT_BREACH", "SECTOR_LIMIT_BREACH"}
+    assert payload["audit_id"]
+
+
+def test_risk_alert_history_persists_evaluations(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    client.post("/api/risk-alerts", json={"weights": {"AAPL": 80, "JNJ": 20}})
+    history = client.get("/api/risk-alert-history")
+    assert history.status_code == 200
+    assert history.json()["events"]
+    assert history.json()["events"][0]["event_type"] == "RISK_ALERT_EVALUATION"
 
 
 def test_auth_is_disabled_for_local_development_by_default(monkeypatch):
