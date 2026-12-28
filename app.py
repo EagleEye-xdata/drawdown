@@ -80,6 +80,8 @@ class Trade(BaseModel):
     quantity: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
     price: Annotated[float | None, Field(gt=0, le=1e9, allow_inf_nan=False)] = None
     fees: Annotated[float, Field(ge=0, le=1e9, allow_inf_nan=False)] = 0
+    currency: str = "USD"
+    fx_rate: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)] = 1.0
     trade_date: str | None = None
 
 
@@ -449,7 +451,8 @@ def create_trade(trade: Trade, request: Request):
         raise HTTPException(400, f"No price history for {ticker}.")
     price = trade.price if trade.price is not None else float(prices().iloc[-1][ticker])
     try:
-        return ledger.record(ticker, trade.side, trade.quantity, price, trade.fees, trade.trade_date)
+        return ledger.record(ticker, trade.side, trade.quantity, price, trade.fees, trade.trade_date,
+                             trade.currency, trade.fx_rate)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 

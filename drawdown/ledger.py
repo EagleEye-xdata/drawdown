@@ -29,6 +29,8 @@ class Ledger:
                     quantity REAL NOT NULL CHECK (quantity > 0),
                     price REAL NOT NULL CHECK (price > 0),
                     fees REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    fx_rate REAL NOT NULL DEFAULT 1 CHECK (fx_rate > 0),
                     trade_date TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )
@@ -69,23 +71,31 @@ class Ledger:
                 VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
             """, (datetime.now(timezone.utc).isoformat(),))
 
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(transactions)")}
+            if "currency" not in columns:
+                connection.execute("ALTER TABLE transactions ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
+            if "fx_rate" not in columns:
+                connection.execute("ALTER TABLE transactions ADD COLUMN fx_rate REAL NOT NULL DEFAULT 1")
+
     def record(self, ticker: str, side: str, quantity: float, price: float, fees: float = 0,
-               trade_date: str | None = None) -> dict:
+               trade_date: str | None = None, currency: str = "USD", fx_rate: float = 1.0) -> dict:
         ticker, side = ticker.upper(), side.upper()
+        currency = currency.upper()
         if side not in {"BUY", "SELL"}:
             raise ValueError("side must be BUY or SELL")
-        if quantity <= 0 or price <= 0 or fees < 0:
-            raise ValueError("quantity and price must be positive; fees cannot be negative")
+        if quantity <= 0 or price <= 0 or fees < 0 or not currency.isalpha() or len(currency) != 3 or fx_rate <= 0:
+            raise ValueError("quantity and price must be positive; fees cannot be negative; currency and FX rate are invalid")
         now = datetime.now(timezone.utc).isoformat()
         transaction = {
             "id": str(uuid4()), "ticker": ticker, "side": side,
             "quantity": float(quantity), "price": float(price), "fees": float(fees),
+            "currency": currency, "fx_rate": float(fx_rate),
             "trade_date": trade_date or now[:10], "created_at": now,
         }
         with self._connect() as connection:
             connection.execute("""
-                INSERT INTO transactions (id, ticker, side, quantity, price, fees, trade_date, created_at)
-                VALUES (:id, :ticker, :side, :quantity, :price, :fees, :trade_date, :created_at)
+                INSERT INTO transactions (id, ticker, side, quantity, price, fees, currency, fx_rate, trade_date, created_at)
+                VALUES (:id, :ticker, :side, :quantity, :price, :fees, :currency, :fx_rate, :trade_date, :created_at)
             """, transaction)
         return transaction
 
@@ -152,21 +162,28 @@ class Ledger:
     def snapshot(self, current_prices: dict[str, float], initial_cash: float = 10_000_000) -> dict:
         positions: dict[str, dict[str, float]] = {}
         cash, realized = float(initial_cash), 0.0
+        cash_by_currency = {"USD": float(initial_cash)}
         for transaction in self.transactions():
             ticker = transaction["ticker"]
             position = positions.setdefault(ticker, {"quantity": 0.0, "average_cost": 0.0})
             quantity, price, fees = transaction["quantity"], transaction["price"], transaction["fees"]
+            currency, fx_rate = transaction.get("currency", "USD"), transaction.get("fx_rate", 1.0)
+            base_price, base_fees = price * fx_rate, fees * fx_rate
+            native_value = quantity * price + fees
+            cash_by_currency.setdefault(currency, 0.0)
             if transaction["side"] == "BUY":
-                total_cost = position["quantity"] * position["average_cost"] + quantity * price + fees
+                total_cost = position["quantity"] * position["average_cost"] + quantity * base_price + base_fees
                 position["quantity"] += quantity
                 position["average_cost"] = total_cost / position["quantity"]
-                cash -= quantity * price + fees
+                cash -= quantity * base_price + base_fees
+                cash_by_currency[currency] -= native_value
             else:
                 if quantity > position["quantity"] + 1e-9:
                     raise ValueError(f"Sell exceeds position in {ticker}")
-                realized += (price - position["average_cost"]) * quantity - fees
+                realized += (base_price - position["average_cost"]) * quantity - base_fees
                 position["quantity"] -= quantity
-                cash += quantity * price - fees
+                cash += quantity * base_price - base_fees
+                cash_by_currency[currency] += quantity * price - fees
         output_positions = []
         market_value = 0.0
         unrealized = 0.0
@@ -181,7 +198,7 @@ class Ledger:
             output_positions.append({"ticker": ticker, "quantity": position["quantity"],
                                      "average_cost": position["average_cost"], "mark": mark,
                                      "market_value": value, "unrealized_pnl": pnl})
-        return {"cash": cash, "market_value": market_value, "nav": cash + market_value,
+        return {"cash": cash, "cash_by_currency": cash_by_currency, "market_value": market_value, "nav": cash + market_value,
                 "realized_pnl": realized, "unrealized_pnl": unrealized,
                 "positions": sorted(output_positions, key=lambda row: row["ticker"]),
                 "transaction_count": len(self.transactions())}

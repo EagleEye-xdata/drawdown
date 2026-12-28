@@ -283,6 +283,21 @@ def test_trade_execution_requires_approved_pretrade(monkeypatch):
     assert executed.status_code == 200 and executed.json()["audit_id"]
 
 
+def test_multicurrency_trade_tracks_native_cash_and_base_nav(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    trade = client.post("/api/ledger/transactions", json={
+        "ticker": "AAPL", "side": "BUY", "quantity": 2, "price": 100,
+        "currency": "EUR", "fx_rate": 1.1,
+    })
+    assert trade.status_code == 200
+    snapshot = client.get("/api/portfolio/snapshot").json()
+    assert snapshot["cash_by_currency"]["EUR"] <= -200
+    assert snapshot["cash"] < 10_000_000
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app
