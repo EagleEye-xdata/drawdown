@@ -396,6 +396,21 @@ def test_grounded_risk_analyst_answers_from_calculated_evidence(monkeypatch):
     assert payload["evidence"][0]["var"] >= 0
 
 
+def test_rebalance_proposal_creates_orders_audit_and_approval(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    response = TestClient(app).post("/api/rebalance/proposals", json={
+        "current_weights": {"AAPL": 100}, "target_weights": {"AAPL": 50, "JNJ": 50},
+        "transaction_cost_bps": 10,
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "REQUIRES_APPROVAL"
+    assert payload["approval_id"] and payload["audit_id"]
+    assert {order["ticker"] for order in payload["orders"]} == {"AAPL", "JNJ"}
+
+
 def test_model_registry_versions_and_champion_challenger_comparison(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app

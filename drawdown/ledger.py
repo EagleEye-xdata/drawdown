@@ -191,6 +191,11 @@ class Ledger:
             rows = connection.execute("SELECT * FROM audit_events ORDER BY created_at DESC, id DESC").fetchall()
         return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
+    def audit_event(self, event_id: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM audit_events WHERE id = ?", (event_id,)).fetchone()
+        return {**dict(row), "payload": json.loads(row["payload"])} if row else None
+
     def create_approval(self, audit_id: str) -> dict:
         approval = {"id": str(uuid4()), "audit_id": audit_id, "status": "PENDING",
                     "reviewer": None, "comment": None, "created_at": datetime.now(timezone.utc).isoformat(),

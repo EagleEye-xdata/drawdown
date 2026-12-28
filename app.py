@@ -122,6 +122,13 @@ class RiskAnalystRequest(BaseModel):
     question: str = "Why has portfolio risk changed?"
 
 
+class RebalanceRequest(BaseModel):
+    current_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    target_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    portfolio_value: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 10_000_000
+    transaction_cost_bps: Annotated[float, Field(ge=0, le=10_000, allow_inf_nan=False)] = 0
+
+
 class ApprovalDecision(BaseModel):
     status: Literal["APPROVED", "REJECTED"]
     reviewer: str = "senior-risk"
@@ -320,6 +327,35 @@ def grounded_risk_analyst(query: RiskAnalystRequest, request: Request):
     payload = _risk_report(query.weights, request)
     return {"question": query.question, "dataset_as_of": payload["dataset_as_of"],
             "response": risk_analyst.answer(query.question, payload["report"])}
+
+
+@app.post("/api/rebalance/proposals")
+def propose_rebalance(query: RebalanceRequest, request: Request):
+    role = auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    unknown = sorted((set(query.current_weights) | set(query.target_weights)) - set(tickers()))
+    if unknown:
+        raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
+    current_total = sum(query.current_weights.values())
+    target_total = sum(query.target_weights.values())
+    if current_total <= 0 or target_total <= 0:
+        raise HTTPException(400, "Current and target weights must contain a positive allocation.")
+    current = {ticker: value / current_total for ticker, value in query.current_weights.items()}
+    target = {ticker: value / target_total for ticker, value in query.target_weights.items()}
+    latest = prices().iloc[-1]
+    orders = []
+    for ticker in sorted(set(current) | set(target)):
+        delta = target.get(ticker, 0.0) - current.get(ticker, 0.0)
+        if abs(delta) < 1e-9:
+            continue
+        notional = abs(delta) * query.portfolio_value
+        orders.append({"ticker": ticker, "side": "BUY" if delta > 0 else "SELL",
+                       "target_weight": target.get(ticker, 0.0), "current_weight": current.get(ticker, 0.0),
+                       "notional": notional, "quantity": notional / float(latest[ticker]),
+                       "price": float(latest[ticker]), "estimated_fees": notional * query.transaction_cost_bps / 10_000})
+    audit = ledger.audit("REBALANCE_PROPOSAL", {"orders": orders, "portfolio_value": query.portfolio_value}, role)
+    approval = ledger.create_approval(audit["id"])
+    return {"status": "REQUIRES_APPROVAL", "audit_id": audit["id"], "approval_id": approval["id"],
+            "orders": orders, "estimated_cost": sum(order["estimated_fees"] for order in orders)}
 
 
 @app.post("/api/pre-trade")
