@@ -223,7 +223,7 @@ def multi_factor_var(portfolio_returns: pd.Series, factors: pd.DataFrame, level:
     coefficients = np.linalg.lstsq(design, y, rcond=None)[0]
     exposures = coefficients[1:]
     residual = y - design @ coefficients
-    factor_cov = np.cov(x, rowvar=False, ddof=1)
+    factor_cov = np.atleast_2d(np.cov(x, rowvar=False, ddof=1))
     factor_sigma = np.sqrt(max(float(exposures @ factor_cov @ exposures), 0.0))
     idio_sigma = float(np.std(residual, ddof=1))
     z = float(stats.norm.ppf(level))
