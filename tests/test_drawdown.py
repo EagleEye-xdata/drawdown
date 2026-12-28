@@ -357,6 +357,19 @@ def test_validation_endpoint_reports_backtest_results_and_limitations(monkeypatc
     assert all("limitations" in model for model in payload["validation"]["risk_models"])
 
 
+def test_grounded_risk_analyst_answers_from_calculated_evidence(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    response = TestClient(app).post("/api/risk-analyst", json={
+        "weights": {"AAPL": 60, "JNJ": 40}, "question": "What is the current risk?",
+    })
+    assert response.status_code == 200
+    payload = response.json()["response"]
+    assert payload["status"] == "grounded"
+    assert payload["evidence"][0]["var"] >= 0
+
+
 def test_model_registry_versions_and_champion_challenger_comparison(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app

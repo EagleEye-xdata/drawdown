@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import alerts, auth, forecast, instruments, market_data, portfolio_opt, risk, stress, validation
+from drawdown import alerts, auth, forecast, instruments, market_data, portfolio_opt, risk, risk_analyst, stress, validation
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -115,6 +115,11 @@ class ModelComparisonRequest(BaseModel):
     champion_id: str
     challenger_id: str
     metric: str = "validation_loss"
+
+
+class RiskAnalystRequest(BaseModel):
+    weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
+    question: str = "Why has portfolio risk changed?"
 
 
 class ApprovalDecision(BaseModel):
@@ -306,6 +311,13 @@ def validation_report(p: Portfolio, request: Request):
     payload = _risk_report(p.weights, request)
     return {"report_type": "risk-model-validation", "generated_at": payload["generated_at"],
             "dataset_as_of": payload["dataset_as_of"], "validation": validation.summarize(payload["report"])}
+
+
+@app.post("/api/risk-analyst")
+def grounded_risk_analyst(query: RiskAnalystRequest, request: Request):
+    payload = _risk_report(query.weights, request)
+    return {"question": query.question, "dataset_as_of": payload["dataset_as_of"],
+            "response": risk_analyst.answer(query.question, payload["report"])}
 
 
 @app.post("/api/pre-trade")
