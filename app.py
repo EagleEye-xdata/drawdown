@@ -103,6 +103,20 @@ class ReconciliationRequest(BaseModel):
     tolerance: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)] = .01
 
 
+class ModelVersionRequest(BaseModel):
+    name: str
+    version: str
+    model_type: str
+    metrics: dict[str, Annotated[float, Field(allow_inf_nan=False)]]
+    status: Literal["CHAMPION", "CHALLENGER", "RETIRED"] = "CHALLENGER"
+
+
+class ModelComparisonRequest(BaseModel):
+    champion_id: str
+    challenger_id: str
+    metric: str = "validation_loss"
+
+
 class ApprovalDecision(BaseModel):
     status: Literal["APPROVED", "REJECTED"]
     reviewer: str = "senior-risk"
@@ -526,6 +540,37 @@ def reconcile_portfolio(request: ReconciliationRequest):
                            "difference": snapshot["cash"] - request.expected_cash})
     return {"status": "matched" if not mismatches else "mismatch", "mismatches": mismatches,
             "transaction_count": snapshot["transaction_count"], "event_count": snapshot["event_count"]}
+
+
+@app.post("/api/models")
+def register_model(request: ModelVersionRequest, http_request: Request):
+    auth.require_role(http_request, {"analyst", "risk_manager", "admin"})
+    try:
+        return ledger.register_model(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@app.get("/api/models")
+def list_models(http_request: Request):
+    auth.require_role(http_request, {"analyst", "risk_manager", "admin"})
+    return {"models": ledger.models()}
+
+
+@app.post("/api/models/compare")
+def compare_models(request: ModelComparisonRequest, http_request: Request):
+    auth.require_role(http_request, {"analyst", "risk_manager", "admin"})
+    models = {model["id"]: model for model in ledger.models()}
+    champion, challenger = models.get(request.champion_id), models.get(request.challenger_id)
+    if not champion or not challenger:
+        raise HTTPException(404, "Both model versions must exist.")
+    champion_metric = champion["metrics"].get(request.metric)
+    challenger_metric = challenger["metrics"].get(request.metric)
+    if champion_metric is None or challenger_metric is None:
+        raise HTTPException(400, f"Both models must provide metric '{request.metric}'.")
+    winner = challenger if challenger_metric < champion_metric else champion
+    return {"metric": request.metric, "champion": champion, "challenger": challenger,
+            "winner_id": winner["id"], "challenger_improvement": champion_metric - challenger_metric}
 
 
 @lru_cache(maxsize=1)

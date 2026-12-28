@@ -79,6 +79,18 @@ class Ledger:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS model_versions (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    model_type TEXT NOT NULL,
+                    metrics TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('CHAMPION', 'CHALLENGER', 'RETIRED')),
+                    created_at TEXT NOT NULL,
+                    UNIQUE(name, version)
+                )
+            """)
+            connection.execute("""
                 INSERT OR IGNORE INTO risk_limits (id, name, scope, metric, threshold, created_at)
                 VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
             """, (datetime.now(timezone.utc).isoformat(),))
@@ -135,6 +147,29 @@ class Ledger:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM cash_events ORDER BY trade_date, created_at, id").fetchall()
         return [dict(row) for row in rows]
+
+    def register_model(self, name: str, version: str, model_type: str, metrics: dict,
+                       status: str = "CHALLENGER") -> dict:
+        if status not in {"CHAMPION", "CHALLENGER", "RETIRED"} or not name or not version or not model_type:
+            raise ValueError("invalid model version record")
+        record = {"id": str(uuid4()), "name": name, "version": version, "model_type": model_type,
+                  "metrics": metrics, "status": status, "created_at": datetime.now(timezone.utc).isoformat()}
+        with self._connect() as connection:
+            if status == "CHAMPION":
+                connection.execute("UPDATE model_versions SET status = 'RETIRED' WHERE name = ? AND status = 'CHAMPION'", (name,))
+            try:
+                connection.execute("""
+                    INSERT INTO model_versions (id, name, version, model_type, metrics, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (record["id"], name, version, model_type, json.dumps(metrics), status, record["created_at"]))
+            except sqlite3.IntegrityError as error:
+                raise ValueError("model version already exists") from error
+        return record
+
+    def models(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM model_versions ORDER BY name, created_at DESC").fetchall()
+        return [{**dict(row), "metrics": json.loads(row["metrics"])} for row in rows]
 
     def limits(self) -> list[dict]:
         with self._connect() as connection:

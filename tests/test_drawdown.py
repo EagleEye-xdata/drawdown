@@ -345,6 +345,18 @@ def test_anomaly_detector_returns_explainable_latest_observation():
     assert result["date"]
 
 
+def test_model_registry_versions_and_champion_challenger_comparison(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    champion = client.post("/api/models", json={"name": "var", "version": "1.0", "model_type": "historical", "metrics": {"validation_loss": .12}, "status": "CHAMPION"}).json()
+    challenger = client.post("/api/models", json={"name": "var", "version": "2.0", "model_type": "student_t", "metrics": {"validation_loss": .08}}).json()
+    comparison = client.post("/api/models/compare", json={"champion_id": champion["id"], "challenger_id": challenger["id"]})
+    assert comparison.status_code == 200 and comparison.json()["winner_id"] == challenger["id"]
+    assert client.get("/api/models").json()["models"]
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app
