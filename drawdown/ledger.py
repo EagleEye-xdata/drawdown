@@ -67,6 +67,18 @@ class Ledger:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS cash_events (
+                    id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL CHECK (event_type IN ('DIVIDEND', 'SPLIT')),
+                    ticker TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    fx_rate REAL NOT NULL DEFAULT 1 CHECK (fx_rate > 0),
+                    trade_date TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 INSERT OR IGNORE INTO risk_limits (id, name, scope, metric, threshold, created_at)
                 VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
             """, (datetime.now(timezone.utc).isoformat(),))
@@ -102,6 +114,26 @@ class Ledger:
     def transactions(self) -> list[dict]:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM transactions ORDER BY trade_date, created_at, id").fetchall()
+        return [dict(row) for row in rows]
+
+    def record_event(self, event_type: str, ticker: str, amount: float, currency: str = "USD",
+                     fx_rate: float = 1.0, trade_date: str | None = None) -> dict:
+        event_type, ticker, currency = event_type.upper(), ticker.upper(), currency.upper()
+        if event_type not in {"DIVIDEND", "SPLIT"} or amount <= 0 or not currency.isalpha() or len(currency) != 3 or fx_rate <= 0:
+            raise ValueError("invalid corporate action or dividend event")
+        now = datetime.now(timezone.utc).isoformat()
+        event = {"id": str(uuid4()), "event_type": event_type, "ticker": ticker, "amount": float(amount),
+                 "currency": currency, "fx_rate": float(fx_rate), "trade_date": trade_date or now[:10], "created_at": now}
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO cash_events (id, event_type, ticker, amount, currency, fx_rate, trade_date, created_at)
+                VALUES (:id, :event_type, :ticker, :amount, :currency, :fx_rate, :trade_date, :created_at)
+            """, event)
+        return event
+
+    def events(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM cash_events ORDER BY trade_date, created_at, id").fetchall()
         return [dict(row) for row in rows]
 
     def limits(self) -> list[dict]:
@@ -184,6 +216,16 @@ class Ledger:
                 position["quantity"] -= quantity
                 cash += quantity * base_price - base_fees
                 cash_by_currency[currency] += quantity * price - fees
+        for event in self.events():
+            position = positions.setdefault(event["ticker"], {"quantity": 0.0, "average_cost": 0.0})
+            if event["event_type"] == "DIVIDEND":
+                native_dividend = position["quantity"] * event["amount"]
+                cash_by_currency.setdefault(event["currency"], 0.0)
+                cash_by_currency[event["currency"]] += native_dividend
+                cash += native_dividend * event["fx_rate"]
+            elif position["quantity"] > 0:
+                position["quantity"] *= event["amount"]
+                position["average_cost"] /= event["amount"]
         output_positions = []
         market_value = 0.0
         unrealized = 0.0
@@ -201,4 +243,4 @@ class Ledger:
         return {"cash": cash, "cash_by_currency": cash_by_currency, "market_value": market_value, "nav": cash + market_value,
                 "realized_pnl": realized, "unrealized_pnl": unrealized,
                 "positions": sorted(output_positions, key=lambda row: row["ticker"]),
-                "transaction_count": len(self.transactions())}
+                "transaction_count": len(self.transactions()), "event_count": len(self.events())}

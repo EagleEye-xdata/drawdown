@@ -298,6 +298,21 @@ def test_multicurrency_trade_tracks_native_cash_and_base_nav(monkeypatch):
     assert snapshot["cash"] < 10_000_000
 
 
+def test_dividend_and_split_events_update_ledger_snapshot(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    client.post("/api/ledger/transactions", json={"ticker": "JNJ", "side": "BUY", "quantity": 10, "price": 100})
+    dividend = client.post("/api/ledger/dividends", json={"ticker": "JNJ", "amount": 2})
+    split = client.post("/api/ledger/corporate-actions/split", json={"ticker": "JNJ", "amount": 2})
+    snapshot = client.get("/api/portfolio/snapshot").json()
+    jnj = next(position for position in snapshot["positions"] if position["ticker"] == "JNJ")
+    assert dividend.status_code == 200 and split.status_code == 200
+    assert jnj["quantity"] >= 20
+    assert snapshot["event_count"] >= 2
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app

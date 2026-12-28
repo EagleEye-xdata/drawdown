@@ -89,6 +89,14 @@ class ApprovedTrade(Trade):
     approval_id: str
 
 
+class LedgerEvent(BaseModel):
+    ticker: str
+    amount: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    currency: str = "USD"
+    fx_rate: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)] = 1.0
+    trade_date: str | None = None
+
+
 class ApprovalDecision(BaseModel):
     status: Literal["APPROVED", "REJECTED"]
     reviewer: str = "senior-risk"
@@ -453,6 +461,24 @@ def create_trade(trade: Trade, request: Request):
     try:
         return ledger.record(ticker, trade.side, trade.quantity, price, trade.fees, trade.trade_date,
                              trade.currency, trade.fx_rate)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/ledger/dividends")
+def record_dividend(event: LedgerEvent, request: Request):
+    auth.require_role(request, {"analyst", "admin"})
+    try:
+        return ledger.record_event("DIVIDEND", **event.model_dump())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/ledger/corporate-actions/split")
+def record_split(event: LedgerEvent, request: Request):
+    auth.require_role(request, {"analyst", "admin"})
+    try:
+        return ledger.record_event("SPLIT", **event.model_dump())
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
