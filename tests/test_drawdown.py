@@ -336,6 +336,15 @@ def test_regime_detector_returns_current_volatility_correlation_state():
     assert len(result["history"]) <= 30
 
 
+def test_anomaly_detector_returns_explainable_latest_observation():
+    from drawdown.anomaly import detect
+    series = market(240, k=3).drop(columns="MARKET").pct_change().mean(axis=1).dropna()
+    result = detect(series)
+    assert result["status"] == "validated"
+    assert isinstance(result["is_anomaly"], bool)
+    assert result["date"]
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app
