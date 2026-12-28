@@ -10,7 +10,8 @@ from drawdown.risk import YEAR, covariance
 
 def _constraints(expected: np.ndarray, target_return: float | None = None,
                  current: np.ndarray | None = None, max_turnover: float = 2.0,
-                 groups: list[str] | None = None, allocation_limits: dict[str, float] | None = None):
+                 groups: list[str] | None = None, allocation_limits: dict[str, float] | None = None,
+                 group_constraints: list[tuple[list[str], dict[str, float]]] | None = None):
     constraints = [{"type": "eq", "fun": lambda weights: float(weights.sum() - 1)}]
     if target_return is not None:
         constraints.append({"type": "eq", "fun": lambda weights: float(weights @ expected - target_return)})
@@ -19,6 +20,10 @@ def _constraints(expected: np.ndarray, target_return: float | None = None,
     for group, limit in (allocation_limits or {}).items():
         constraints.append({"type": "ineq", "fun": lambda weights, group=group, limit=limit:
                             float(limit - weights[np.array(groups) == group].sum())})
+    for group_names, limits in (group_constraints or []):
+        for group, limit in limits.items():
+            constraints.append({"type": "ineq", "fun": lambda weights, group=group, limit=limit, group_names=group_names:
+                                float(limit - weights[np.array(group_names) == group].sum())})
     return constraints
 
 
@@ -26,7 +31,8 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
                      current_weights: np.ndarray | None = None, max_turnover: float = 2.0,
                      transaction_cost_bps: float = 0.0, expected_override: np.ndarray | None = None,
                      allocation_limits: dict[str, float] | None = None,
-                     groups: list[str] | None = None) -> np.ndarray:
+                     groups: list[str] | None = None,
+                     group_constraints: list[tuple[list[str], dict[str, float]]] | None = None) -> np.ndarray:
     expected = expected_override if expected_override is not None else returns.mean().to_numpy(dtype=float) * YEAR
     cov = covariance(returns)
     count = len(expected)
@@ -72,7 +78,7 @@ def optimize_weights(returns: pd.DataFrame, method: str = "min_variance", target
         raise ValueError("method must be min_variance, max_sharpe, risk_parity, cvar_minimization, black_litterman, or efficient_frontier")
     result = minimize(objective, current_weights if current_weights is not None else initial, method="SLSQP",
                       bounds=[(0.0, 1.0)] * count,
-                      constraints=_constraints(expected, target_return, current_weights, max_turnover, groups, allocation_limits),
+                      constraints=_constraints(expected, target_return, current_weights, max_turnover, groups, allocation_limits, group_constraints),
                       options={"maxiter": 500, "ftol": 1e-12})
     if not result.success:
         raise ValueError(f"optimization failed: {result.message}")
@@ -85,7 +91,9 @@ def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min
                     max_turnover: float = 2.0, transaction_cost_bps: float = 0.0,
                     views: dict[str, float] | None = None, view_confidence: float = .60,
                     allocation_limits: dict[str, float] | None = None,
-                    groups: dict[str, str] | None = None) -> dict:
+                    groups: dict[str, str] | None = None,
+                    asset_class_limits: dict[str, float] | None = None,
+                    asset_classes: dict[str, str] | None = None) -> dict:
     returns = prices[tickers].pct_change().dropna()
     split = max(int(len(returns) * .8), 2)
     train, test = returns.iloc[:split], returns.iloc[split:]
@@ -114,9 +122,11 @@ def optimize_report(prices: pd.DataFrame, tickers: list[str], method: str = "min
             expected_override = np.linalg.solve(posterior_precision, precision @ equilibrium + P.T @ np.linalg.solve(omega, q))
         else:
             expected_override = equilibrium
+    sector_groups = [groups.get(ticker, "Other") for ticker in tickers] if groups else None
+    asset_groups = [asset_classes.get(ticker, "Equity") for ticker in tickers] if asset_classes else None
     weights = optimize_weights(train, method, target_return, current, max_turnover, transaction_cost_bps,
-                               expected_override, allocation_limits,
-                               [groups.get(ticker, "Other") for ticker in tickers] if groups else None)
+                               expected_override, allocation_limits, sector_groups,
+                               [(asset_groups, asset_class_limits)] if asset_groups and asset_class_limits else None)
     in_sample = train.to_numpy() @ weights
     out_sample = test.to_numpy() @ weights
 
