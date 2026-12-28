@@ -130,6 +130,11 @@ class Ledger:
             rows = connection.execute("SELECT * FROM approvals ORDER BY created_at DESC, id DESC").fetchall()
         return [dict(row) for row in rows]
 
+    def approval(self, approval_id: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+        return dict(row) if row else None
+
     def decide_approval(self, approval_id: str, status: str, reviewer: str, comment: str | None = None) -> dict:
         if status not in {"APPROVED", "REJECTED"}:
             raise ValueError("approval status must be APPROVED or REJECTED")

@@ -83,6 +83,10 @@ class Trade(BaseModel):
     trade_date: str | None = None
 
 
+class ApprovedTrade(Trade):
+    approval_id: str
+
+
 class ApprovalDecision(BaseModel):
     status: Literal["APPROVED", "REJECTED"]
     reviewer: str = "senior-risk"
@@ -448,6 +452,19 @@ def create_trade(trade: Trade, request: Request):
         return ledger.record(ticker, trade.side, trade.quantity, price, trade.fees, trade.trade_date)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/ledger/execute")
+def execute_approved_trade(trade: ApprovedTrade, request: Request):
+    role = auth.require_role(request, {"trader", "admin"})
+    approval = ledger.approval(trade.approval_id)
+    if not approval:
+        raise HTTPException(404, "Approval was not found.")
+    if approval["status"] != "APPROVED":
+        raise HTTPException(409, f"Trade cannot execute while approval is {approval['status']}.")
+    transaction = create_trade(Trade(**trade.model_dump(exclude={"approval_id"})), request)
+    audit = ledger.audit("TRADE_EXECUTED", {"approval_id": trade.approval_id, "transaction_id": transaction["id"]}, role)
+    return {**transaction, "approval_id": trade.approval_id, "audit_id": audit["id"]}
 
 
 @app.get("/api/portfolio/snapshot")

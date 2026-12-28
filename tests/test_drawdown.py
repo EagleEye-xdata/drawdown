@@ -263,6 +263,26 @@ def test_risk_report_exports_json_and_csv(monkeypatch):
     assert "model,var,expected_shortfall" in csv.text and "historical," in csv.text
 
 
+def test_trade_execution_requires_approved_pretrade(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    assessment = client.post("/api/pre-trade", json={
+        "weights": {"AAPL": 50, "JNJ": 50}, "ticker": "MSFT", "notional": 500_000,
+    }).json()
+    pending = client.post("/api/ledger/execute", json={
+        "approval_id": assessment["approval_id"], "ticker": "MSFT", "side": "BUY", "quantity": 10,
+    })
+    assert pending.status_code == 409
+    decided = client.post(f"/api/approvals/{assessment['approval_id']}", json={"status": "APPROVED"})
+    assert decided.status_code == 200
+    executed = client.post("/api/ledger/execute", json={
+        "approval_id": assessment["approval_id"], "ticker": "MSFT", "side": "BUY", "quantity": 10,
+    })
+    assert executed.status_code == 200 and executed.json()["audit_id"]
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app
