@@ -1,0 +1,7 @@
+.git
+.pytest_cache
+.omx
+__pycache__
+*.pyc
+data/*.sqlite3
+.venv

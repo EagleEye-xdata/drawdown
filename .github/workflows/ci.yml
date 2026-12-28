@@ -17,3 +17,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: pip install pytest && python -m pytest
+      - run: python -m compileall -q app.py drawdown
