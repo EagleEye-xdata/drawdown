@@ -211,6 +211,30 @@ def factor_model_var(portfolio_returns: pd.Series, factor_returns: pd.Series,
             "beta": beta}
 
 
+def multi_factor_var(portfolio_returns: pd.Series, factors: pd.DataFrame, level: float = .99) -> dict:
+    """OLS factor VaR using market/sector factors and an idiosyncratic residual."""
+    aligned = pd.concat([portfolio_returns.rename("portfolio"), factors], axis=1).dropna()
+    if len(aligned) < 30 or factors.shape[1] == 0:
+        return {"status": "insufficient_data", "var": 0.0, "expected_shortfall": 0.0,
+                "factor_components": {}, "idiosyncratic_component": 0.0}
+    y = aligned["portfolio"].to_numpy(dtype=float)
+    x = aligned[factors.columns].to_numpy(dtype=float)
+    design = np.column_stack([np.ones(len(x)), x])
+    coefficients = np.linalg.lstsq(design, y, rcond=None)[0]
+    exposures = coefficients[1:]
+    residual = y - design @ coefficients
+    factor_cov = np.cov(x, rowvar=False, ddof=1)
+    factor_sigma = np.sqrt(max(float(exposures @ factor_cov @ exposures), 0.0))
+    idio_sigma = float(np.std(residual, ddof=1))
+    z = float(stats.norm.ppf(level))
+    total_sigma = np.sqrt(factor_sigma**2 + idio_sigma**2)
+    factor_components = {name: float(z * abs(exposure) * np.std(x[:, index], ddof=1))
+                         for index, (name, exposure) in enumerate(zip(factors.columns, exposures))}
+    return {"status": "validated", "var": max(0.0, z * total_sigma - float(y.mean())),
+            "expected_shortfall": max(0.0, total_sigma * float(stats.norm.pdf(z)) / (1 - level) - float(y.mean())),
+            "factor_components": factor_components, "idiosyncratic_component": float(z * idio_sigma)}
+
+
 def rolling_var(returns: pd.Series, level: float = 0.99, window: int = 500, decay: float = 0.94) -> pd.DataFrame:
     """One-day-ahead VaR two ways. Each forecast uses only days strictly before the one it is for."""
     hist = -returns.rolling(window).quantile(1 - level).shift(1)
@@ -269,7 +293,8 @@ CRISES = {"2008 financial crisis": ("2008-09-01", "2009-03-09"), "2011 US debt d
           "2022 rate rises": ("2022-01-03", "2022-10-12")}
 
 
-def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARKET", level: float = 0.99) -> dict:
+def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARKET", level: float = 0.99,
+            factor_map: dict[str, str] | None = None) -> dict:
     """Full report for a portfolio rebalanced daily to `weights`."""
     names = [k for k, v in weights.items() if v > 0]
     w = np.array([weights[k] for k in names], dtype=float)
@@ -295,6 +320,12 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     garch_var = max(0.0, garch_z * garch_sigma - float(port.mean()))
     garch_es = max(0.0, garch_sigma * float(stats.norm.pdf(garch_z)) / (1 - level) - float(port.mean()))
     factor_var = factor_model_var(port.loc[recent.index], factor.loc[recent.index], level)
+    factor_frame = pd.DataFrame({"MARKET": factor.loc[recent.index]})
+    if factor_map:
+        for sector in sorted({factor_map.get(name, "Other") for name in names}):
+            members = [name for name in names if factor_map.get(name, "Other") == sector]
+            factor_frame[sector] = recent[members].mean(axis=1)
+    multi_factor = multi_factor_var(port.loc[recent.index], factor_frame, level)
     from drawdown import regime
     from drawdown import anomaly
     regime_report = regime.detect(recent)
@@ -337,9 +368,12 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
              "methodology": "Peaks-over-threshold Generalized Pareto tail", "limitations": "Needs enough independent tail exceedances"},
             {"name": "factor_market", "var": factor_var["var"], "expected_shortfall": factor_var["expected_shortfall"],
              "methodology": "Single-market-factor regression", "limitations": "Omits sector, rates, FX, and other factors"},
+            {"name": "factor_multi", "var": multi_factor["var"], "expected_shortfall": multi_factor["expected_shortfall"],
+             "methodology": "Market plus sector-factor regression", "limitations": "Factors are proxies derived from the bundled equity universe"},
         ],
         "var_attribution": var_attribution(recent, w, level),
-        "factor_risk": {**factor_risk(port.loc[recent.index], factor.loc[recent.index]), "var_model": factor_var},
+        "factor_risk": {**factor_risk(port.loc[recent.index], factor.loc[recent.index]), "var_model": factor_var,
+                        "multi_factor_model": multi_factor},
         "regime": regime_report,
         "anomaly": anomaly_report,
     }

@@ -273,7 +273,7 @@ def portfolio_risk(p: Portfolio):
         raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
     if sum(p.weights.values()) <= 0:
         raise HTTPException(400, "Give at least one stock a weight above zero.")
-    return risk.analyse(prices(), p.weights)
+    return risk.analyse(prices(), p.weights, factor_map=SECTORS)
 
 
 def _risk_report(weights: dict[str, float], request: Request) -> dict:
@@ -283,7 +283,7 @@ def _risk_report(weights: dict[str, float], request: Request) -> dict:
         raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
     if sum(weights.values()) <= 0:
         raise HTTPException(400, "Give at least one stock a weight above zero.")
-    report = risk.analyse(prices(), weights)
+    report = risk.analyse(prices(), weights, factor_map=SECTORS)
     return {"report_type": "portfolio-risk", "generated_at": pd.Timestamp.now("UTC").isoformat(),
             "dataset_as_of": str(prices().index[-1].date()), "weights": weights, "report": report}
 
@@ -331,8 +331,8 @@ def pre_trade(p: PreTrade):
     current_dollars = {ticker: weight / sum(p.weights.values()) * p.portfolio_value for ticker, weight in p.weights.items()}
     proposed_dollars = {**current_dollars, p.ticker: current_dollars.get(p.ticker, 0.0) + p.notional}
     proposed_weights = {ticker: value / sum(proposed_dollars.values()) for ticker, value in proposed_dollars.items()}
-    before = risk.analyse(prices(), p.weights)
-    after = risk.analyse(prices(), proposed_weights)
+    before = risk.analyse(prices(), p.weights, factor_map=SECTORS)
+    after = risk.analyse(prices(), proposed_weights, factor_map=SECTORS)
 
     def sector_exposure(dollars):
         total = sum(dollars.values())
@@ -456,7 +456,7 @@ def risk_alerts(request: RiskAlertRequest):
         raise HTTPException(400, f"No price history for {', '.join(unknown)}.")
     if sum(request.weights.values()) <= 0:
         raise HTTPException(400, "Give at least one stock a weight above zero.")
-    report = risk.analyse(prices(), request.weights)
+    report = risk.analyse(prices(), request.weights, factor_map=SECTORS)
     return alerts.evaluate(report, request.weights, SECTORS, request.var_limit,
                            request.drawdown_limit, request.sector_limits)
 

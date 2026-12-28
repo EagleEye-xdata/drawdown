@@ -463,7 +463,7 @@ def test_api():
     c = TestClient(app)
     r = c.post("/api/risk", json={"weights": {"AAPL": 50, "JNJ": 50}}).json()
     assert sum(h["risk_share"] for h in r["holdings"]) == pytest.approx(1)
-    assert [model["name"] for model in r["risk_models"]] == ["historical", "parametric_normal", "monte_carlo_normal", "student_t", "garch_normal", "liquidity_adjusted", "evt_gpd", "factor_market"]
+    assert [model["name"] for model in r["risk_models"]] == ["historical", "parametric_normal", "monte_carlo_normal", "student_t", "garch_normal", "liquidity_adjusted", "evt_gpd", "factor_market", "factor_multi"]
     assert c.post("/api/risk", json={"weights": {"NOPE": 1}}).status_code == 400
     assert c.post("/api/risk", json={"weights": {"AAPL": 0}}).status_code == 400
     assert c.post("/api/risk", json={"weights": {"AAPL": -1, "JNJ": 2}}).status_code == 422
