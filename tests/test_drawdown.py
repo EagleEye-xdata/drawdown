@@ -327,6 +327,15 @@ def test_reconciliation_reports_position_and_cash_mismatches(monkeypatch):
     assert {mismatch["type"] for mismatch in payload["mismatches"]} >= {"position", "cash"}
 
 
+def test_regime_detector_returns_current_volatility_correlation_state():
+    from drawdown.regime import detect
+    frame = market(240, k=3).drop(columns="MARKET").pct_change().dropna()
+    result = detect(frame, window=60)
+    assert result["status"] == "validated"
+    assert result["current"]["label"]
+    assert len(result["history"]) <= 30
+
+
 def test_instrument_analytics_api_returns_duration_and_greeks():
     from fastapi.testclient import TestClient
     from app import app

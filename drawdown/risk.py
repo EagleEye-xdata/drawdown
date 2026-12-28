@@ -295,6 +295,8 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
     garch_var = max(0.0, garch_z * garch_sigma - float(port.mean()))
     garch_es = max(0.0, garch_sigma * float(stats.norm.pdf(garch_z)) / (1 - level) - float(port.mean()))
     factor_var = factor_model_var(port.loc[recent.index], factor.loc[recent.index], level)
+    from drawdown import regime
+    regime_report = regime.detect(recent)
     weekly = dd.resample("W").min().dropna()
     crises = []
     for label, (a, b) in CRISES.items():
@@ -336,4 +338,5 @@ def analyse(prices: pd.DataFrame, weights: dict[str, float], market: str = "MARK
         ],
         "var_attribution": var_attribution(recent, w, level),
         "factor_risk": {**factor_risk(port.loc[recent.index], factor.loc[recent.index]), "var_model": factor_var},
+        "regime": regime_report,
     }
