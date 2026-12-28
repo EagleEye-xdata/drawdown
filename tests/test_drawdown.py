@@ -345,6 +345,18 @@ def test_anomaly_detector_returns_explainable_latest_observation():
     assert result["date"]
 
 
+def test_validation_endpoint_reports_backtest_results_and_limitations(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    response = TestClient(app).post("/api/validation", json={"weights": {"AAPL": 60, "JNJ": 40}})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["validation"]["backtests"]
+    assert payload["validation"]["risk_models"]
+    assert all("limitations" in model for model in payload["validation"]["risk_models"])
+
+
 def test_model_registry_versions_and_champion_challenger_comparison(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app

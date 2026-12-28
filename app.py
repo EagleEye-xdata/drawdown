@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drawdown import alerts, auth, forecast, instruments, market_data, portfolio_opt, risk, stress
+from drawdown import alerts, auth, forecast, instruments, market_data, portfolio_opt, risk, stress, validation
 from drawdown.ledger import Ledger
 
 HERE = Path(__file__).parent
@@ -299,6 +299,13 @@ def export_risk_csv(p: Portfolio, request: Request):
     )
     return Response("\n".join(rows) + "\n", media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=drawdown-risk-report.csv"})
+
+
+@app.post("/api/validation")
+def validation_report(p: Portfolio, request: Request):
+    payload = _risk_report(p.weights, request)
+    return {"report_type": "risk-model-validation", "generated_at": payload["generated_at"],
+            "dataset_as_of": payload["dataset_as_of"], "validation": validation.summarize(payload["report"])}
 
 
 @app.post("/api/pre-trade")
