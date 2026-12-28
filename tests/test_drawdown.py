@@ -212,6 +212,19 @@ def test_optimization_enforces_asset_class_limits():
     assert payload.get("AAPL", 0) + payload.get("MSFT", 0) <= .8 + 1e-6
 
 
+def test_market_data_pipeline_rejects_invalid_and_writes_valid_data(tmp_path):
+    import pandas as pd
+    from drawdown.data_pipeline import atomic_write_prices, validate_prices
+    invalid = pd.DataFrame({"AAPL": [1.0], "MARKET": [2.0]}, index=pd.to_datetime(["2020-01-01"]))
+    with pytest.raises(ValueError, match="at least 1500"):
+        validate_prices(invalid)
+    dates = pd.date_range("2000-01-01", periods=1500, freq="D")
+    valid = pd.DataFrame({"AAPL": np.arange(1500, dtype=float) + 1, "MARKET": np.arange(1500, dtype=float) + 2}, index=dates)
+    output = tmp_path / "prices.csv"
+    atomic_write_prices(valid, output)
+    assert output.exists() and not (tmp_path / "prices.csv.tmp").exists()
+
+
 def test_bond_and_option_instrument_analytics():
     from drawdown.instruments import bond_metrics, option_greeks
     bond = bond_metrics(1_000_000, .05, 5, .04)

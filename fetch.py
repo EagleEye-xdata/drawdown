@@ -14,6 +14,7 @@ a = ap.parse_args()
 
 import yfinance as yf  # noqa: E402
 from drawdown.market_data import metadata_for, write_metadata  # noqa: E402
+from drawdown.data_pipeline import atomic_write_prices  # noqa: E402
 
 wanted = [*a.tickers, a.market]
 close = yf.download(wanted, start=a.start, auto_adjust=True)["Close"]
@@ -21,12 +22,13 @@ missing = [t for t in wanted if t not in close or close[t].dropna().empty]
 if missing:
     raise SystemExit(f"Yahoo returned nothing for: {', '.join(missing)}. Nothing was changed.")
 close = close[wanted].rename(columns={a.market: "MARKET"}).ffill().dropna()
-if len(close) < 1500:
-    raise SystemExit(f"Only {len(close)} days are shared by all tickers; at least 1500 are needed. Nothing was changed.")
 close.index.name = "date"
 data_dir = Path(__file__).parent / "data"
 prices_path = data_dir / "prices.csv"
-close.round(4).to_csv(prices_path)
+try:
+    atomic_write_prices(close, prices_path)
+except ValueError as error:
+    raise SystemExit(f"Refresh rejected: {error}. Nothing was changed.") from error
 write_metadata(data_dir / "metadata.json", metadata_for(close, data_dir / "metadata.json",
                                                        source="Yahoo Finance adjusted close",
                                                        provider="yfinance"))
