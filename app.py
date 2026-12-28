@@ -122,6 +122,11 @@ class RiskAnalystRequest(BaseModel):
     question: str = "Why has portfolio risk changed?"
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
 class RebalanceRequest(BaseModel):
     current_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
     target_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
@@ -225,6 +230,11 @@ def healthz():
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     return {"role": auth.current_role(request), "authentication_enabled": bool(auth._configured_keys())}
+
+
+@app.post("/api/auth/login")
+def auth_login(credentials: LoginRequest):
+    return auth.login(credentials.username, credentials.password)
 
 
 @app.get("/api/tickers")

@@ -299,6 +299,20 @@ def test_auth_requires_key_and_enforces_roles(monkeypatch):
     assert client.post("/api/approvals/missing", json={"status": "APPROVED"}, headers={"X-API-Key": "trader-key"}).status_code == 403
 
 
+def test_auth_login_returns_expiring_signed_session(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    monkeypatch.setenv("DRAWDOWN_USERS", "analyst:secret:analyst")
+    monkeypatch.setenv("DRAWDOWN_SESSION_SECRET", "test-secret")
+    client = TestClient(app)
+    login = client.post("/api/auth/login", json={"username": "analyst", "password": "secret"})
+    assert login.status_code == 200
+    token = login.json()["access_token"]
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()["role"] == "analyst"
+    assert client.post("/api/auth/login", json={"username": "analyst", "password": "wrong"}).status_code == 401
+
+
 def test_risk_report_exports_json_and_csv(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app
