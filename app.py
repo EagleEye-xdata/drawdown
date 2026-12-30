@@ -560,7 +560,12 @@ def risk_alerts(request: RiskAlertRequest):
     result = alerts.evaluate(report, request.weights, SECTORS, request.var_limit,
                              request.drawdown_limit, request.sector_limits)
     audit = ledger.audit("RISK_ALERT_EVALUATION", result)
-    return {**result, "audit_id": audit["id"]}
+    notification_ids = []
+    for alert in result["alerts"]:
+        notification = ledger.create_notification("RISK_ALERT", alert["severity"], alert["code"],
+                                                  {**alert, "audit_id": audit["id"]})
+        notification_ids.append(notification["id"])
+    return {**result, "audit_id": audit["id"], "notification_ids": notification_ids}
 
 
 @app.get("/api/risk-alert-history")
@@ -583,6 +588,22 @@ def acknowledge_risk_alert(alert_id: str, acknowledgement: AlertAcknowledgement,
 def risk_alert_acknowledgements(request: Request):
     auth.require_role(request, {"analyst", "risk_manager", "admin"})
     return {"acknowledgements": ledger.alert_acknowledgements()}
+
+
+@app.get("/api/notifications")
+def list_notifications(request: Request):
+    auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    notifications = ledger.notifications()
+    return {"notifications": notifications, "unread": sum(notification["read_at"] is None for notification in notifications)}
+
+
+@app.post("/api/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: str, request: Request):
+    auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    notification = ledger.mark_notification_read(notification_id)
+    if not notification:
+        raise HTTPException(404, "Notification was not found.")
+    return notification
 
 
 @app.get("/api/ledger/transactions")

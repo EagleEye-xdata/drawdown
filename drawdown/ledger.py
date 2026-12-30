@@ -99,6 +99,17 @@ class Ledger:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id TEXT PRIMARY KEY,
+                    notification_type TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    read_at TEXT,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 INSERT OR IGNORE INTO risk_limits (id, name, scope, metric, threshold, created_at)
                 VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
             """, (datetime.now(timezone.utc).isoformat(),))
@@ -195,6 +206,32 @@ class Ledger:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM alert_acknowledgements ORDER BY acknowledged_at DESC").fetchall()
         return [dict(row) for row in rows]
+
+    def create_notification(self, notification_type: str, severity: str, title: str, payload: dict) -> dict:
+        record = {"id": str(uuid4()), "notification_type": notification_type, "severity": severity,
+                  "title": title, "payload": payload, "read_at": None,
+                  "created_at": datetime.now(timezone.utc).isoformat()}
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO notifications (id, notification_type, severity, title, payload, read_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (record["id"], record["notification_type"], record["severity"], record["title"],
+                  json.dumps(payload), record["read_at"], record["created_at"]))
+        return record
+
+    def notifications(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM notifications ORDER BY created_at DESC").fetchall()
+        return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+
+    def mark_notification_read(self, notification_id: str) -> dict | None:
+        read_at = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute("UPDATE notifications SET read_at = ? WHERE id = ?", (read_at, notification_id))
+            if cursor.rowcount != 1:
+                return None
+            row = connection.execute("SELECT * FROM notifications WHERE id = ?", (notification_id,)).fetchone()
+        return {**dict(row), "payload": json.loads(row["payload"])}
 
     def limits(self) -> list[dict]:
         with self._connect() as connection:

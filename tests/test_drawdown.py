@@ -303,6 +303,19 @@ def test_risk_alert_can_be_acknowledged(monkeypatch):
     assert client.get("/api/risk-alert-acknowledgements").json()["acknowledgements"]
 
 
+def test_risk_alert_creates_readable_in_app_notifications(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    alert = client.post("/api/risk-alerts", json={"weights": {"AAPL": 80, "JNJ": 20}, "var_limit": .00001}).json()
+    notifications = client.get("/api/notifications").json()
+    assert notifications["unread"] >= 1
+    notification_id = alert["notification_ids"][0]
+    marked = client.post(f"/api/notifications/{notification_id}/read")
+    assert marked.status_code == 200 and marked.json()["read_at"]
+
+
 def test_daily_report_generation_contains_risk_and_validation(tmp_path):
     from drawdown.reporting import generate_daily_report, write_daily_report
     frame = market(240, k=3)
