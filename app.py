@@ -212,6 +212,11 @@ class CommodityRequest(BaseModel):
     shock: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
 
 
+class OptionPosition(BaseModel):
+    contracts: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)] = 1
+    option: OptionRequest
+
+
 class RiskAlertRequest(BaseModel):
     weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
     var_limit: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .05
@@ -523,6 +528,21 @@ def commodity_analytics(request: CommodityRequest):
         return instruments.commodity_sensitivity(**request.model_dump())
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/options/portfolio")
+def option_portfolio_analytics(positions: list[OptionPosition]):
+    if not positions:
+        raise HTTPException(400, "Provide at least one option position.")
+    totals = {key: 0.0 for key in ("price", "delta", "gamma", "vega", "theta", "rho")}
+    try:
+        for position in positions:
+            greeks = instruments.option_greeks(**position.option.model_dump())
+            for key in totals:
+                totals[key] += greeks[key] * position.contracts
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return {"positions": len(positions), "aggregate": totals}
 
 
 @app.post("/api/risk-alerts")

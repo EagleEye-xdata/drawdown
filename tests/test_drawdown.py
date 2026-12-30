@@ -254,6 +254,18 @@ def test_etf_and_commodity_analytics_api():
     assert commodity.status_code == 200 and commodity.json()["shock_pnl"] == pytest.approx(250_000)
 
 
+def test_portfolio_option_greeks_aggregate_positions():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).post("/api/instruments/options/portfolio", json=[
+        {"contracts": 10, "option": {"spot": 100, "strike": 100, "rate": .04, "volatility": .2, "time_years": 1}},
+        {"contracts": 5, "option": {"spot": 100, "strike": 105, "rate": .04, "volatility": .2, "time_years": 1}},
+    ])
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["positions"] == 2 and payload["aggregate"]["delta"] > 0
+
+
 def test_risk_alerts_return_limit_breaches():
     from fastapi.testclient import TestClient
     from app import app
