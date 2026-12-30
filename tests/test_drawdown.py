@@ -244,6 +244,16 @@ def test_futures_and_fx_instrument_analytics_api():
     assert fx.status_code == 200 and fx.json()["shock_pnl"] == pytest.approx(54_000)
 
 
+def test_etf_and_commodity_analytics_api():
+    from fastapi.testclient import TestClient
+    from app import app
+    client = TestClient(app)
+    etf = client.post("/api/instruments/etf", json={"etf_returns": [.01, -.02, .015], "benchmark_returns": [.009, -.018, .01]})
+    commodity = client.post("/api/instruments/commodity", json={"notional": 1_000_000, "price": 80, "shock": .25})
+    assert etf.status_code == 200 and etf.json()["tracking_error"] > 0
+    assert commodity.status_code == 200 and commodity.json()["shock_pnl"] == pytest.approx(250_000)
+
+
 def test_risk_alerts_return_limit_breaches():
     from fastapi.testclient import TestClient
     from app import app

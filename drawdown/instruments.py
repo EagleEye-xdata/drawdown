@@ -62,3 +62,21 @@ def fx_exposure(notional: float, fx_rate: float, shock: float = 0.0) -> dict:
             "base_currency_value": notional * fx_rate,
             "shocked_value": notional * fx_rate * (1 + shock),
             "shock_pnl": notional * fx_rate * shock}
+
+
+def etf_tracking_error(etf_returns: list[float], benchmark_returns: list[float], annualization: int = 252) -> dict:
+    if len(etf_returns) != len(benchmark_returns) or len(etf_returns) < 2:
+        raise ValueError("ETF and benchmark returns must have equal length with at least two observations")
+    active = [etf - benchmark for etf, benchmark in zip(etf_returns, benchmark_returns)]
+    import numpy as np
+    tracking_error = float(np.std(active, ddof=1) * np.sqrt(annualization))
+    return {"observations": len(active), "tracking_error": tracking_error,
+            "mean_active_return": float(np.mean(active) * annualization)}
+
+
+def commodity_sensitivity(notional: float, price: float, shock: float = 0.0) -> dict:
+    if notional <= 0 or price <= 0 or not -1 <= shock <= 1:
+        raise ValueError("commodity inputs are outside supported ranges")
+    units = notional / price
+    return {"notional": notional, "price": price, "units": units, "shock": shock,
+            "shocked_price": price * (1 + shock), "shock_pnl": notional * shock}

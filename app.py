@@ -201,6 +201,17 @@ class FxRequest(BaseModel):
     shock: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
 
 
+class EtfRequest(BaseModel):
+    etf_returns: list[float]
+    benchmark_returns: list[float]
+
+
+class CommodityRequest(BaseModel):
+    notional: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)]
+    price: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    shock: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] = 0
+
+
 class RiskAlertRequest(BaseModel):
     weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
     var_limit: Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)] = .05
@@ -494,6 +505,22 @@ def futures_analytics(request: FuturesRequest):
 def fx_analytics(request: FxRequest):
     try:
         return instruments.fx_exposure(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/etf")
+def etf_analytics(request: EtfRequest):
+    try:
+        return instruments.etf_tracking_error(request.etf_returns, request.benchmark_returns)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/instruments/commodity")
+def commodity_analytics(request: CommodityRequest):
+    try:
+        return instruments.commodity_sensitivity(**request.model_dump())
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
