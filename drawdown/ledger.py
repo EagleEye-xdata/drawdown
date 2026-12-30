@@ -91,6 +91,14 @@ class Ledger:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS alert_acknowledgements (
+                    alert_id TEXT PRIMARY KEY,
+                    actor TEXT NOT NULL,
+                    comment TEXT,
+                    acknowledged_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 INSERT OR IGNORE INTO risk_limits (id, name, scope, metric, threshold, created_at)
                 VALUES ('technology-exposure', 'Technology exposure', 'Technology', 'sector_exposure', .40, ?)
             """, (datetime.now(timezone.utc).isoformat(),))
@@ -170,6 +178,23 @@ class Ledger:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM model_versions ORDER BY name, created_at DESC").fetchall()
         return [{**dict(row), "metrics": json.loads(row["metrics"])} for row in rows]
+
+    def acknowledge_alert(self, alert_id: str, actor: str, comment: str | None = None) -> dict:
+        record = {"alert_id": alert_id, "actor": actor, "comment": comment,
+                  "acknowledged_at": datetime.now(timezone.utc).isoformat()}
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO alert_acknowledgements (alert_id, actor, comment, acknowledged_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(alert_id) DO UPDATE SET actor=excluded.actor, comment=excluded.comment,
+                acknowledged_at=excluded.acknowledged_at
+            """, (alert_id, actor, comment, record["acknowledged_at"]))
+        return record
+
+    def alert_acknowledgements(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM alert_acknowledgements ORDER BY acknowledged_at DESC").fetchall()
+        return [dict(row) for row in rows]
 
     def limits(self) -> list[dict]:
         with self._connect() as connection:

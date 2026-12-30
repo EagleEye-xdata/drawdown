@@ -292,6 +292,17 @@ def test_risk_alert_history_persists_evaluations(monkeypatch):
     assert history.json()["events"][0]["event_type"] == "RISK_ALERT_EVALUATION"
 
 
+def test_risk_alert_can_be_acknowledged(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import app
+    monkeypatch.delenv("DRAWDOWN_API_KEYS", raising=False)
+    client = TestClient(app)
+    alert = client.post("/api/risk-alerts", json={"weights": {"AAPL": 80, "JNJ": 20}}).json()
+    acknowledged = client.post(f"/api/risk-alert-history/{alert['audit_id']}/acknowledge", json={"comment": "Reviewed"})
+    assert acknowledged.status_code == 200
+    assert client.get("/api/risk-alert-acknowledgements").json()["acknowledgements"]
+
+
 def test_daily_report_generation_contains_risk_and_validation(tmp_path):
     from drawdown.reporting import generate_daily_report, write_daily_report
     frame = market(240, k=3)

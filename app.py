@@ -127,6 +127,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class AlertAcknowledgement(BaseModel):
+    comment: str | None = None
+
+
 class RebalanceRequest(BaseModel):
     current_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
     target_weights: dict[str, Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)]]
@@ -564,6 +568,21 @@ def risk_alert_history(request: Request):
     auth.require_role(request, {"analyst", "risk_manager", "admin"})
     events = [event for event in ledger.audit_events() if event["event_type"] == "RISK_ALERT_EVALUATION"]
     return {"events": events}
+
+
+@app.post("/api/risk-alert-history/{alert_id}/acknowledge")
+def acknowledge_risk_alert(alert_id: str, acknowledgement: AlertAcknowledgement, request: Request):
+    role = auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    events = {event["id"] for event in ledger.audit_events() if event["event_type"] == "RISK_ALERT_EVALUATION"}
+    if alert_id not in events:
+        raise HTTPException(404, "Risk alert was not found.")
+    return ledger.acknowledge_alert(alert_id, role, acknowledgement.comment)
+
+
+@app.get("/api/risk-alert-acknowledgements")
+def risk_alert_acknowledgements(request: Request):
+    auth.require_role(request, {"analyst", "risk_manager", "admin"})
+    return {"acknowledgements": ledger.alert_acknowledgements()}
 
 
 @app.get("/api/ledger/transactions")
