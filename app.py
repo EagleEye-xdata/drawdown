@@ -247,6 +247,23 @@ def healthz():
     return {"status": "ok", "prices": len(prices()), "latest": str(prices().index[-1].date())}
 
 
+@app.get("/readyz")
+def readyz():
+    checks = {"prices": False, "ledger": False}
+    try:
+        frame = prices()
+        checks["prices"] = len(frame) > 0 and "MARKET" in frame.columns
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        ledger.transactions()
+        checks["ledger"] = True
+    except OSError:
+        pass
+    status = "ready" if all(checks.values()) else "not_ready"
+    return {"status": status, "checks": checks}
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     return {"role": auth.current_role(request), "authentication_enabled": bool(auth._configured_keys())}

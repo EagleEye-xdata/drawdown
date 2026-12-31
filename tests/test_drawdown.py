@@ -359,6 +359,14 @@ def test_auth_login_returns_expiring_signed_session(monkeypatch):
     assert client.post("/api/auth/login", json={"username": "analyst", "password": "wrong"}).status_code == 401
 
 
+def test_readiness_probe_checks_prices_and_ledger():
+    from fastapi.testclient import TestClient
+    from app import app
+    response = TestClient(app).get("/readyz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready", "checks": {"prices": True, "ledger": True}}
+
+
 def test_risk_report_exports_json_and_csv(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app
