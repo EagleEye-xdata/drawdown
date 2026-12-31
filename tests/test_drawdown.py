@@ -367,6 +367,16 @@ def test_readiness_probe_checks_prices_and_ledger():
     assert response.json() == {"status": "ready", "checks": {"prices": True, "ledger": True}}
 
 
+def test_refresh_job_builds_safe_fetch_command(monkeypatch):
+    import refresh_job
+    captured = {}
+    monkeypatch.setattr(refresh_job.subprocess, "run", lambda command, cwd, check: captured.update(command=command, cwd=cwd, check=check))
+    refresh_job.refresh(["AAPL", "MSFT"], market="SPY", start="2020-01-01")
+    assert captured["command"][1].endswith("fetch.py")
+    assert captured["command"][-2:] == ["AAPL", "MSFT"]
+    assert captured["check"] is True
+
+
 def test_risk_report_exports_json_and_csv(monkeypatch):
     from fastapi.testclient import TestClient
     from app import app
